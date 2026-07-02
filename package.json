@@ -1,6 +1,6 @@
 {
   "name": "differently-desktop",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Differently — desktop app for ADHD & neurodivergent minds",
   "author": "Differently",
   "license": "UNLICENSED",
@@ -19,7 +19,7 @@
   "build": {
     "appId": "work.differently.desktop",
     "productName": "Differently",
-    "files": ["main.js", "build/icon.png", "package.json"],
+    "files": ["main.js", "preload.js", "build/icon.png", "package.json"],
     "directories": {
       "buildResources": "build",
       "output": "dist"
