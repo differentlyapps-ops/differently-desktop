@@ -27,9 +27,9 @@
       #frame {
         position: absolute;
         left: 50%;
-        bottom: 18px;
+        bottom: 34px;
         transform: translateX(-50%);
-        height: 76%;
+        height: 60%;
         width: auto;
         -webkit-user-drag: none;
         pointer-events: none;
@@ -37,15 +37,15 @@
         transition: filter 0.3s;
       }
       #frame.flow {
-        animation: glow 1.4s ease-in-out infinite;
+        animation: glow 1.6s ease-in-out infinite;
       }
       @keyframes glow {
         0%,
         100% {
-          filter: drop-shadow(0 0 2px rgba(217, 119, 87, 0.3));
+          filter: drop-shadow(0 0 6px rgba(217, 119, 87, 0.4));
         }
         50% {
-          filter: drop-shadow(0 0 11px rgba(217, 119, 87, 0.85));
+          filter: drop-shadow(0 0 20px rgba(217, 119, 87, 0.9));
         }
       }
       #time {
@@ -79,19 +79,27 @@
         padding: 1px 7px;
         display: none;
       }
+      /* 작업명 — 타이머와 같은 흰 알약, 검정 글씨, 같은 글씨체 */
       #task {
         position: absolute;
-        bottom: 2px;
-        left: 0;
-        right: 0;
+        bottom: 3px;
+        left: 50%;
+        transform: translateX(-50%);
+        max-width: calc(100% - 16px);
+        padding: 2px 10px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.92);
+        color: #1a1a1a;
+        font-size: 12px;
+        font-weight: 800;
         text-align: center;
-        padding: 0 12px;
-        font-size: 11px;
-        font-weight: 600;
-        color: #4a4642;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+        border: 1px solid rgba(0, 0, 0, 0.06);
+        box-sizing: border-box;
+        pointer-events: none;
       }
       #bubble {
         position: absolute;

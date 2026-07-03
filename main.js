@@ -1,5 +1,6 @@
 const { app, BrowserWindow, shell, ipcMain, Tray, Menu, screen } = require('electron');
 const path = require('path');
+const { autoUpdater } = require('electron-updater');
 
 // The hosted web app the desktop shell wraps.
 // Override at runtime with DIFFERENTLY_URL for local testing.
@@ -39,13 +40,27 @@ let pendingAuthUrl = null; // deep link that arrived before the window was ready
 // bridge: window.differentlyDesktop.petUpdate(state). That arrives here as the
 // 'pet-update' IPC message and is forwarded to the pet renderer. No HTTP, so
 // there is no mixed-content issue with the https app.
-const PET_W = 180;
-const PET_H = 175;
+const PET_W = 220;
+const PET_H = 210;
 const PET_MARGIN = 24;
 
 let petWindow = null;
 let petCelebrating = false;
 let petCelebrateTimer = null;
+let petScale = 1; // 현재 펫 배율 (설정 '펫 크기'가 결정)
+
+// 설정에서 온 크기(%)로 펫 창을 조절 + 우하단 재정렬. 값 변화가 없으면 무시.
+function setPetSize(pct) {
+  const scale = Math.max(0.5, Math.min(1.6, (Number(pct) || 100) / 100));
+  if (!petWindow || Math.abs(scale - petScale) < 0.001) return;
+  petScale = scale;
+  const w = Math.round(PET_W * scale);
+  const h = Math.round(PET_H * scale);
+  const { workArea } = screen.getPrimaryDisplay();
+  const x = workArea.x + workArea.width - w - PET_MARGIN;
+  const y = workArea.y + workArea.height - h - PET_MARGIN;
+  petWindow.setBounds({ x, y, width: w, height: h });
+}
 
 function createPet() {
   const { workArea } = screen.getPrimaryDisplay();
@@ -92,6 +107,9 @@ function hidePet() {
 // Apply a timer-state payload coming from the web app.
 function applyPetState(s) {
   if (!petWindow) return;
+
+  // 설정 '펫 크기'가 바뀌면 창을 조절(값 변화 없으면 no-op).
+  if (s && typeof s.size === 'number') setPetSize(s.size);
 
   // Completion celebration → "해냈다" bubble, then fade away.
   if (s && s.done) {
@@ -191,6 +209,54 @@ function handleDeepLink(url) {
   if (url && url.startsWith(`${PROTOCOL}://`)) deliverAuth(url);
 }
 
+// ── 자동 업데이트 (electron-updater + GitHub Releases) ──────────────────────
+// GH Actions가 태그 푸시 때 latest.yml/설치파일을 Releases에 올린다. 앱은 시작 시
+// 조용히 확인 → 새 버전을 백그라운드 다운로드 → 완료되면 렌더러에 알려서
+// "다시 시작하여 업데이트" 버튼을 띄운다(누르면 즉시 설치·재시작).
+//   status: 'idle' | 'checking' | 'downloading' | 'downloaded'
+let updateState = { status: 'idle', version: app.getVersion(), progress: 0, newVersion: null };
+
+function sendUpdate() {
+  if (mainWindow && mainWindow.webContents && !mainWindow.webContents.isDestroyed()) {
+    mainWindow.webContents.send('update-status', updateState);
+  }
+}
+
+function initAutoUpdate() {
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+
+  autoUpdater.on('checking-for-update', () => {
+    updateState = { ...updateState, status: 'checking' };
+    sendUpdate();
+  });
+  autoUpdater.on('update-available', (info) => {
+    updateState = { ...updateState, status: 'downloading', progress: 0, newVersion: info && info.version };
+    sendUpdate();
+  });
+  autoUpdater.on('update-not-available', () => {
+    updateState = { ...updateState, status: 'idle', newVersion: null };
+    sendUpdate();
+  });
+  autoUpdater.on('download-progress', (p) => {
+    updateState = { ...updateState, status: 'downloading', progress: Math.round((p && p.percent) || 0) };
+    sendUpdate();
+  });
+  autoUpdater.on('update-downloaded', (info) => {
+    updateState = { ...updateState, status: 'downloaded', newVersion: info && info.version };
+    sendUpdate();
+  });
+  autoUpdater.on('error', () => {
+    // 네트워크·서명 등 오류는 조용히 무시(다음 주기에 재시도).
+    updateState = { ...updateState, status: 'idle' };
+    sendUpdate();
+  });
+
+  if (!app.isPackaged) return; // dev 모드엔 업데이트 서버가 없다.
+  autoUpdater.checkForUpdates().catch(() => {});
+  setInterval(() => autoUpdater.checkForUpdates().catch(() => {}), 6 * 60 * 60 * 1000);
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1200,
@@ -201,6 +267,15 @@ function createWindow() {
     title: 'Differently',
     icon: path.join(__dirname, 'build', 'icon.png'),
     autoHideMenuBar: true,
+    // 프레임리스: OS 기본 제목줄 제거. 창 버튼(최소/최대/닫기)만 오버레이로 남겨
+    // 앱 배경이 최상단까지 이어지게 한다(제목줄↔앱 사이 두 톤 경계선 제거).
+    // color/symbolColor는 웹앱(DesktopChrome)이 현재 테마의 --app-bg 색으로 갱신한다.
+    titleBarStyle: 'hidden',
+    titleBarOverlay: {
+      color: '#141413',
+      symbolColor: '#e5e5e5',
+      height: 32,
+    },
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -216,6 +291,8 @@ function createWindow() {
       mainWindow.webContents.send('auth-callback', pendingAuthUrl);
       pendingAuthUrl = null;
     }
+    // 재로드 후 UI가 현재 업데이트 상태를 다시 받도록 재전송.
+    sendUpdate();
   });
 
   // target=_blank / window.open -> external browser
@@ -279,14 +356,44 @@ if (!gotLock) {
       if (typeof url === 'string') shell.openExternal(url);
     });
 
+    // 웹앱이 테마색을 알려주면 창 버튼 오버레이 배경을 맞춘다(Windows 전용 API).
+    ipcMain.on('titlebar-color', (_event, payload) => {
+      if (!mainWindow) return;
+      try {
+        mainWindow.setTitleBarOverlay({
+          color: (payload && payload.color) || '#141413',
+          symbolColor: (payload && payload.symbolColor) || '#e5e5e5',
+          height: 32,
+        });
+      } catch {
+        // macOS/Linux 등 미지원 플랫폼 — 무시.
+      }
+    });
+
     // Timer state from the web app → forward to the pet renderer.
     ipcMain.on('pet-update', (_event, state) => applyPetState(state));
     // Double-click on the pet → bring the main app forward.
     ipcMain.on('pet-open', () => openMainApp());
 
+    // 자동 업데이트 브릿지.
+    ipcMain.handle('app:version', () => app.getVersion());
+    ipcMain.handle('update:get', () => updateState);
+    ipcMain.on('update:check', () => {
+      if (app.isPackaged) autoUpdater.checkForUpdates().catch(() => {});
+    });
+    ipcMain.on('update:restart', () => {
+      app.isQuitting = true;
+      try {
+        autoUpdater.quitAndInstall();
+      } catch {
+        app.quit();
+      }
+    });
+
     createWindow();
     createPet();
     createTray();
+    initAutoUpdate();
 
     // Windows cold-start via protocol: the URL is in the initial argv.
     const initialUrl = process.argv.find((a) => a.startsWith(`${PROTOCOL}://`));

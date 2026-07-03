@@ -1,6 +1,6 @@
 {
   "name": "differently-desktop",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Differently — desktop app for ADHD & neurodivergent minds",
   "author": "Differently",
   "license": "UNLICENSED",
@@ -11,6 +11,9 @@
     "dist": "electron-builder",
     "dist:win": "electron-builder --win",
     "dist:mac": "electron-builder --mac"
+  },
+  "dependencies": {
+    "electron-updater": "^6.3.9"
   },
   "devDependencies": {
     "electron": "^31.7.6",
@@ -49,6 +52,8 @@
     "publish": [
       {
         "provider": "github",
+        "owner": "jamesko30601-ui",
+        "repo": "differently-desktop",
         "releaseType": "release"
       }
     ]
