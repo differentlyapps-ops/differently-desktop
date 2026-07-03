@@ -19,7 +19,13 @@
   "build": {
     "appId": "work.differently.desktop",
     "productName": "Differently",
-    "files": ["main.js", "preload.js", "build/icon.png", "package.json"],
+    "files": [
+      "main.js",
+      "preload.js",
+      "build/icon.png",
+      "package.json",
+      "pet/**/*"
+    ],
     "directories": {
       "buildResources": "build",
       "output": "dist"

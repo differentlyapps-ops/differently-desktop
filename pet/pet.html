@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <title>Differently Pet</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: transparent;
+        overflow: hidden;
+        -webkit-user-select: none;
+        user-select: none;
+        cursor: default;
+        font-family: "Pretendard", "Apple SD Gothic Neo", "Segoe UI", system-ui,
+          sans-serif;
+      }
+      /* -webkit-app-region: drag → 잡고 창 이동. 더블클릭은 앱 열기. */
+      #pet {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        -webkit-app-region: drag;
+        cursor: pointer;
+      }
+      #frame {
+        position: absolute;
+        left: 50%;
+        bottom: 18px;
+        transform: translateX(-50%);
+        height: 76%;
+        width: auto;
+        -webkit-user-drag: none;
+        pointer-events: none;
+        filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.25));
+        transition: filter 0.3s;
+      }
+      #frame.flow {
+        animation: glow 1.4s ease-in-out infinite;
+      }
+      @keyframes glow {
+        0%,
+        100% {
+          filter: drop-shadow(0 0 2px rgba(217, 119, 87, 0.3));
+        }
+        50% {
+          filter: drop-shadow(0 0 11px rgba(217, 119, 87, 0.85));
+        }
+      }
+      #time {
+        position: absolute;
+        top: 7px;
+        right: 9px;
+        padding: 2px 9px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.92);
+        color: #3a3633;
+        font-size: 13px;
+        font-weight: 800;
+        font-variant-numeric: tabular-nums;
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+        border: 1px solid rgba(0, 0, 0, 0.06);
+      }
+      #time.flow {
+        background: #d97757;
+        color: #fff;
+        border: none;
+      }
+      #flowBadge {
+        position: absolute;
+        top: 8px;
+        left: 9px;
+        font-size: 10px;
+        font-weight: 700;
+        color: #d97757;
+        background: rgba(255, 255, 255, 0.85);
+        border-radius: 999px;
+        padding: 1px 7px;
+        display: none;
+      }
+      #task {
+        position: absolute;
+        bottom: 2px;
+        left: 0;
+        right: 0;
+        text-align: center;
+        padding: 0 12px;
+        font-size: 11px;
+        font-weight: 600;
+        color: #4a4642;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      #bubble {
+        position: absolute;
+        top: 10px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: #fff;
+        color: #e26d8a;
+        border: 2px solid #f3a6bb;
+        border-radius: 14px;
+        padding: 4px 14px;
+        font-size: 15px;
+        font-weight: 800;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
+        white-space: nowrap;
+        display: none;
+        z-index: 5;
+      }
+      #bubble.show {
+        display: block;
+        animation: pop 0.35s ease-out both;
+      }
+      @keyframes pop {
+        0% {
+          transform: translateX(-50%) scale(0.6);
+          opacity: 0;
+        }
+        60% {
+          transform: translateX(-50%) scale(1.08);
+          opacity: 1;
+        }
+        100% {
+          transform: translateX(-50%) scale(1);
+          opacity: 1;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="pet" title="더블클릭하면 Differently가 열려요">
+      <div id="bubble">해냈다!</div>
+      <div id="flowBadge">몰아일체</div>
+      <div id="time">0:00</div>
+      <img id="frame" alt="" />
+      <div id="task"></div>
+    </div>
+
+    <script>
+      const N = 43;
+      const pad = (n) => String(n).padStart(2, "0");
+      const imgs = [];
+      for (let i = 0; i < N; i++) {
+        const im = new Image();
+        im.src = "brain/" + pad(i) + ".png";
+        imgs.push(im);
+      }
+
+      const frameEl = document.getElementById("frame");
+      const timeEl = document.getElementById("time");
+      const taskEl = document.getElementById("task");
+      const flowEl = document.getElementById("flowBadge");
+      const bubbleEl = document.getElementById("bubble");
+
+      let i = 0;
+      let state = { active: false, overtime: false, task: "", remaining: 0 };
+      let celebrating = false;
+
+      function fmt(sec) {
+        const s = Math.max(0, Math.floor(sec));
+        return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+      }
+
+      // 애니메이션 루프 (속도는 몰아일체면 빠르게)
+      let timer = null;
+      function startAnim() {
+        if (timer) clearInterval(timer);
+        const period = state.overtime ? 70 : 90;
+        timer = setInterval(() => {
+          if (!state.active && !celebrating) return; // 멈춤
+          i = (i + 1) % N;
+          frameEl.src = imgs[i].src;
+        }, period);
+      }
+      frameEl.src = imgs[0].src;
+      startAnim();
+
+      function render() {
+        const flow = state.overtime;
+        timeEl.textContent = flow ? "+" + fmt(state.remaining) : fmt(state.remaining);
+        timeEl.classList.toggle("flow", flow);
+        flowEl.style.display = flow && !celebrating ? "block" : "none";
+        frameEl.classList.toggle("flow", flow && !celebrating);
+        taskEl.textContent = celebrating
+          ? "해낸 일에 기록됐어요"
+          : state.task || "자유 집중";
+      }
+
+      if (window.petAPI) {
+        window.petAPI.onState((s) => {
+          const speedChanged = s.overtime !== state.overtime;
+          state = s;
+          if (speedChanged) startAnim();
+          render();
+        });
+        window.petAPI.onCelebrate((s) => {
+          celebrating = true;
+          if (s && s.task) state.task = s.task;
+          bubbleEl.classList.add("show");
+          render();
+        });
+        window.petAPI.onReset(() => {
+          celebrating = false;
+          bubbleEl.classList.remove("show");
+          render();
+        });
+      }
+
+      // 더블클릭 → Differently 앱 열기
+      document.getElementById("pet").addEventListener("dblclick", (e) => {
+        e.preventDefault();
+        window.petAPI && window.petAPI.open();
+      });
+
+      render();
+    </script>
+  </body>
+</html>

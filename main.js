@@ -1,4 +1,4 @@
-const { app, BrowserWindow, shell, ipcMain } = require('electron');
+const { app, BrowserWindow, shell, ipcMain, Tray, Menu, screen } = require('electron');
 const path = require('path');
 
 // The hosted web app the desktop shell wraps.
@@ -28,6 +28,152 @@ function isInternal(url) {
 
 let mainWindow;
 let pendingAuthUrl = null; // deep link that arrived before the window was ready
+
+// ── Digital pet (Brain) ──────────────────────────────────────────────────
+// A transparent, always-on-top companion window. It floats above everything
+// during focus sessions — even when the main app window is closed — showing
+// the current task + remaining time, and switching to a "flow" (몰아일체)
+// look during overtime. Double-clicking the pet opens the main app.
+//
+// The web app (inside mainWindow) pushes timer state through the preload
+// bridge: window.differentlyDesktop.petUpdate(state). That arrives here as the
+// 'pet-update' IPC message and is forwarded to the pet renderer. No HTTP, so
+// there is no mixed-content issue with the https app.
+const PET_W = 180;
+const PET_H = 175;
+const PET_MARGIN = 24;
+
+let petWindow = null;
+let petCelebrating = false;
+let petCelebrateTimer = null;
+
+function createPet() {
+  const { workArea } = screen.getPrimaryDisplay();
+  const x = workArea.x + workArea.width - PET_W - PET_MARGIN;
+  const y = workArea.y + workArea.height - PET_H - PET_MARGIN;
+
+  petWindow = new BrowserWindow({
+    width: PET_W,
+    height: PET_H,
+    x,
+    y,
+    show: false, // hidden until a focus session starts
+    transparent: true,
+    frame: false,
+    resizable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    hasShadow: false,
+    fullscreenable: false,
+    maximizable: false,
+    minimizable: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'pet', 'petPreload.js'),
+      contextIsolation: true,
+    },
+  });
+
+  petWindow.setAlwaysOnTop(true, 'screen-saver');
+  petWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  petWindow.loadFile(path.join(__dirname, 'pet', 'pet.html'));
+
+  petWindow.on('closed', () => {
+    petWindow = null;
+  });
+}
+
+function showPet() {
+  if (petWindow && !petWindow.isVisible()) petWindow.showInactive();
+}
+function hidePet() {
+  if (petWindow && petWindow.isVisible()) petWindow.hide();
+}
+
+// Apply a timer-state payload coming from the web app.
+function applyPetState(s) {
+  if (!petWindow) return;
+
+  // Completion celebration → "해냈다" bubble, then fade away.
+  if (s && s.done) {
+    if (petCelebrateTimer) clearTimeout(petCelebrateTimer);
+    petCelebrating = true;
+    showPet();
+    petWindow.webContents.send('pet-celebrate', { task: s.task || '' });
+    petCelebrateTimer = setTimeout(() => {
+      petCelebrating = false;
+      if (petWindow) petWindow.webContents.send('pet-reset');
+      hidePet();
+      refreshTray();
+    }, 2000);
+    return;
+  }
+
+  const state = {
+    active: !!(s && s.active),
+    overtime: !!(s && s.overtime),
+    task: (s && s.task) || '',
+    remaining: (s && s.remaining) || 0,
+  };
+  petWindow.webContents.send('pet-state', state);
+
+  if (petCelebrating) return;
+  if (state.active) showPet();
+  else hidePet();
+  refreshTray();
+}
+
+// Bring the main app forward (recreating it if the user closed the window).
+function openMainApp() {
+  if (!mainWindow) {
+    createWindow();
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+// ── Tray ──────────────────────────────────────────────────────────────────
+// Because the pet keeps the app alive after the main window is closed, the
+// tray is the way back in (open app / show-hide pet / quit).
+let tray = null;
+
+function refreshTray() {
+  if (!tray) return;
+  const petVisible = petWindow && petWindow.isVisible();
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: 'Differently 열기', click: openMainApp },
+      {
+        label: petVisible ? '펫 숨기기' : '펫 보이기',
+        click: () => {
+          if (!petWindow) return;
+          petWindow.isVisible() ? hidePet() : showPet();
+          refreshTray();
+        },
+      },
+      { type: 'separator' },
+      {
+        label: '종료',
+        click: () => {
+          app.isQuitting = true;
+          app.quit();
+        },
+      },
+    ])
+  );
+}
+
+function createTray() {
+  try {
+    tray = new Tray(path.join(__dirname, 'pet', 'tray.png'));
+  } catch {
+    return; // tray icon missing — skip silently
+  }
+  tray.setToolTip('Differently');
+  tray.on('click', openMainApp);
+  refreshTray();
+}
 
 function deliverAuth(url) {
   if (mainWindow && mainWindow.webContents && !mainWindow.webContents.isLoading()) {
@@ -133,18 +279,33 @@ if (!gotLock) {
       if (typeof url === 'string') shell.openExternal(url);
     });
 
+    // Timer state from the web app → forward to the pet renderer.
+    ipcMain.on('pet-update', (_event, state) => applyPetState(state));
+    // Double-click on the pet → bring the main app forward.
+    ipcMain.on('pet-open', () => openMainApp());
+
     createWindow();
+    createPet();
+    createTray();
 
     // Windows cold-start via protocol: the URL is in the initial argv.
     const initialUrl = process.argv.find((a) => a.startsWith(`${PROTOCOL}://`));
     if (initialUrl) handleDeepLink(initialUrl);
 
     app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+      if (!mainWindow) createWindow();
+      else openMainApp();
     });
   });
 
+  // The pet is meant to outlive the main window (floats on top even after the
+  // app tab is closed), so we do NOT quit when all windows close. The tray's
+  // "종료" is the explicit way out. macOS keeps its usual app-stays-running feel.
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') app.quit();
+    // no-op: tray + pet keep the process alive until the user quits.
+  });
+
+  app.on('before-quit', () => {
+    app.isQuitting = true;
   });
 }
