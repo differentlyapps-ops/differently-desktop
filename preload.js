@@ -9,6 +9,9 @@ contextBridge.exposeInMainWorld('differentlyDesktop', {
   // open the Google OAuth URL in the user's real browser
   openExternal: (url) => ipcRenderer.send('open-external', url),
 
+  // 이 빌드는 프레임리스(제목줄 없음) — 웹앱이 상단 툴바를 제목줄로 전환한다.
+  frameless: true,
+
   // 프레임리스 창 버튼 오버레이 색을 현재 테마(--app-bg)에 맞춰 갱신.
   setTitlebarColor: (color, symbolColor) =>
     ipcRenderer.send('titlebar-color', { color, symbolColor }),

@@ -267,14 +267,14 @@ function createWindow() {
     title: 'Differently',
     icon: path.join(__dirname, 'build', 'icon.png'),
     autoHideMenuBar: true,
-    // 프레임리스: OS 기본 제목줄 제거. 창 버튼(최소/최대/닫기)만 오버레이로 남겨
-    // 앱 배경이 최상단까지 이어지게 한다(제목줄↔앱 사이 두 톤 경계선 제거).
-    // color/symbolColor는 웹앱(DesktopChrome)이 현재 테마의 --app-bg 색으로 갱신한다.
+    // 프레임리스: OS 기본 제목줄 제거. 창 버튼(최소/최대/닫기)만 오버레이로 남기고,
+    // 웹앱(.app-topbar)이 상단 툴바를 제목줄로 전환한다 → 한 줄로 통합(빈 공간 없음).
+    // color/symbolColor는 웹앱(DesktopChrome)이 현재 테마 --app-bg 색으로 갱신.
     titleBarStyle: 'hidden',
     titleBarOverlay: {
       color: '#141413',
       symbolColor: '#e5e5e5',
-      height: 32,
+      height: 44,
     },
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -363,7 +363,7 @@ if (!gotLock) {
         mainWindow.setTitleBarOverlay({
           color: (payload && payload.color) || '#141413',
           symbolColor: (payload && payload.symbolColor) || '#e5e5e5',
-          height: 32,
+          height: 44,
         });
       } catch {
         // macOS/Linux 등 미지원 플랫폼 — 무시.
