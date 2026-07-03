@@ -312,6 +312,13 @@ function createWindow() {
 
   mainWindow.on('closed', () => {
     mainWindow = null;
+    // X(닫기) = 앱 완전 종료(펫·트레이 포함). 최소화는 'closed'가 아니므로 여기 안 옴 →
+    // 최소화하면 프로세스·펫이 계속 살아 맨 위에 뜬다. (트레이 종료/자동업데이트가 부른
+    // app.quit()은 isQuitting이 이미 true라 여기서 중복 호출 안 함.)
+    if (!app.isQuitting) {
+      app.isQuitting = true;
+      app.quit();
+    }
   });
 }
 
@@ -326,10 +333,10 @@ if (!gotLock) {
   app.on('second-instance', (_event, argv) => {
     const url = argv.find((a) => a.startsWith(`${PROTOCOL}://`));
     if (url) handleDeepLink(url);
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.focus();
-    }
+    // 메인 창을 닫아도 트레이/펫 때문에 프로세스는 살아있다. 이 상태에서 앱을 다시
+    // 실행하면 여기로 오는데, 창이 닫혀 있으면(mainWindow=null) 다시 만들어 줘야 한다.
+    // (예전엔 mainWindow가 있을 때만 focus해서, 닫은 뒤 재실행이 먹통이었음.)
+    openMainApp();
   });
 
   // macOS delivers deep links through this event.
