@@ -48,6 +48,9 @@ let petWindow = null;
 let petCelebrating = false;
 let petCelebrateTimer = null;
 let petScale = 1; // 현재 펫 배율 (설정 '펫 크기'가 결정)
+// 마지막으로 받은 (done 아님) 펫 상태. 완료 축하가 끝난 뒤, 세션이 아직 진행 중
+// (휴식/미로 등 active)이면 펫을 숨기지 않고 다시 띄우기 위해 보관한다.
+let petLastState = { active: false, overtime: false, resting: false, task: '', remaining: 0 };
 
 // 설정에서 온 크기(%)로 펫 창을 조절 + 우하단 재정렬. 값 변화가 없으면 무시.
 function setPetSize(pct) {
@@ -120,7 +123,14 @@ function applyPetState(s) {
     petCelebrateTimer = setTimeout(() => {
       petCelebrating = false;
       if (petWindow) petWindow.webContents.send('pet-reset');
-      hidePet();
+      // 축하가 끝났을 때 세션이 아직 진행 중이면(집중 종료 후 휴식/미로 등) 숨기지
+      // 말고 마지막 상태로 다시 띄운다 → 휴식 모드에서도 펫이 계속 떠있다.
+      if (petLastState.active) {
+        if (petWindow) petWindow.webContents.send('pet-state', petLastState);
+        showPet();
+      } else {
+        hidePet();
+      }
       refreshTray();
     }, 2000);
     return;
@@ -129,9 +139,11 @@ function applyPetState(s) {
   const state = {
     active: !!(s && s.active),
     overtime: !!(s && s.overtime),
+    resting: !!(s && s.resting),
     task: (s && s.task) || '',
     remaining: (s && s.remaining) || 0,
   };
+  petLastState = state;
   petWindow.webContents.send('pet-state', state);
 
   if (petCelebrating) return;
@@ -267,15 +279,9 @@ function createWindow() {
     title: 'Differently',
     icon: path.join(__dirname, 'build', 'icon.png'),
     autoHideMenuBar: true,
-    // 프레임리스: OS 기본 제목줄 제거. 창 버튼(최소/최대/닫기)만 오버레이로 남기고,
-    // 웹앱(.app-topbar)이 상단 툴바를 제목줄로 전환한다 → 한 줄로 통합(빈 공간 없음).
-    // color/symbolColor는 웹앱(DesktopChrome)이 현재 테마 --app-bg 색으로 갱신.
+    // 완전 프레임리스: OS 기본 제목줄·창버튼 모두 제거. 웹앱(DesktopTitleBar)이
+    // 얇은 제목줄과 커스텀 창버튼(최소/부분창/닫기)을 직접 그린다(win:* IPC로 제어).
     titleBarStyle: 'hidden',
-    titleBarOverlay: {
-      color: '#141413',
-      symbolColor: '#e5e5e5',
-      height: 44,
-    },
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -284,6 +290,13 @@ function createWindow() {
   });
 
   mainWindow.loadURL(APP_URL);
+
+  // 최대화/복원 상태를 웹앱 창버튼에 반영.
+  const sendMaxState = () => {
+    if (mainWindow) mainWindow.webContents.send('win:maximize-changed', mainWindow.isMaximized());
+  };
+  mainWindow.on('maximize', sendMaxState);
+  mainWindow.on('unmaximize', sendMaxState);
 
   // flush any deep link that arrived before the renderer finished loading
   mainWindow.webContents.on('did-finish-load', () => {
@@ -360,21 +373,38 @@ if (!gotLock) {
     app.userAgentFallback = CHROME_UA;
 
     ipcMain.on('open-external', (_event, url) => {
-      if (typeof url === 'string') shell.openExternal(url);
+      // 보안: 렌더러가 넘긴 URL은 http(s)만 외부 브라우저로 연다. file://·custom
+      // protocol 등을 shell.openExternal로 넘기면(렌더러가 XSS로 오염된 경우)
+      // 로컬 파일·프로토콜 핸들러가 실행될 수 있어 스킴을 화이트리스트로 제한한다.
+      if (typeof url !== 'string') return;
+      try {
+        const scheme = new URL(url).protocol;
+        if (scheme === 'http:' || scheme === 'https:') shell.openExternal(url);
+      } catch {
+        // 파싱 불가한 문자열은 무시.
+      }
     });
 
-    // 웹앱이 테마색을 알려주면 창 버튼 오버레이 배경을 맞춘다(Windows 전용 API).
-    ipcMain.on('titlebar-color', (_event, payload) => {
+    // ── 커스텀 창버튼(웹앱 DesktopTitleBar) 제어 ──
+    ipcMain.on('win:minimize', () => {
+      if (mainWindow) mainWindow.minimize();
+    });
+    ipcMain.on('win:maximize-toggle', () => {
       if (!mainWindow) return;
-      try {
-        mainWindow.setTitleBarOverlay({
-          color: (payload && payload.color) || '#141413',
-          symbolColor: (payload && payload.symbolColor) || '#e5e5e5',
-          height: 44,
-        });
-      } catch {
-        // macOS/Linux 등 미지원 플랫폼 — 무시.
-      }
+      if (mainWindow.isMaximized()) mainWindow.unmaximize();
+      else mainWindow.maximize();
+    });
+    ipcMain.on('win:close', () => {
+      if (mainWindow) mainWindow.close();
+    });
+    ipcMain.handle('win:is-maximized', () => (mainWindow ? mainWindow.isMaximized() : false));
+
+    // (구버전 호환) 웹앱이 titlebar-color를 보내도 무시한다.
+    // 예전엔 setTitleBarOverlay로 OS 네이티브 창버튼(항상 표시)을 켰지만,
+    // 이제 창버튼은 웹앱 DesktopTitleBar가 상단 hover 시에만 그린다. 네이티브
+    // 오버레이를 켜면 그 hover 버튼 위에 항상 겹쳐 보이므로 활성화하지 않는다.
+    ipcMain.on('titlebar-color', () => {
+      /* no-op: 네이티브 창버튼 오버레이 비활성화(완전 프레임리스) */
     });
 
     // Timer state from the web app → forward to the pet renderer.
