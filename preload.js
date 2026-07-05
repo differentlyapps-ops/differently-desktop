@@ -9,12 +9,26 @@ contextBridge.exposeInMainWorld('differentlyDesktop', {
   // open the Google OAuth URL in the user's real browser
   openExternal: (url) => ipcRenderer.send('open-external', url),
 
-  // 이 빌드는 프레임리스(제목줄 없음) — 웹앱이 상단 툴바를 제목줄로 전환한다.
-  frameless: true,
+  // 표준 네이티브 제목줄을 쓰는 빌드(Focus To-Do 방식). 웹앱은 자체 창버튼/
+  // 프레임리스 처리를 하지 않는다(DesktopTitleBar·DesktopChrome 자동 비활성).
+  frameless: false,
 
   // 프레임리스 창 버튼 오버레이 색을 현재 테마(--app-bg)에 맞춰 갱신.
+  // (커스텀 창버튼 전환 후엔 미사용이지만 구버전 호환용으로 남겨둠.)
   setTitlebarColor: (color, symbolColor) =>
     ipcRenderer.send('titlebar-color', { color, symbolColor }),
+
+  // ── 커스텀 창버튼(웹앱 DesktopTitleBar가 직접 그림) ──
+  minimizeWindow: () => ipcRenderer.send('win:minimize'),
+  toggleMaximizeWindow: () => ipcRenderer.send('win:maximize-toggle'),
+  closeWindow: () => ipcRenderer.send('win:close'),
+  isWindowMaximized: () => ipcRenderer.invoke('win:is-maximized'),
+  // 최대화/복원 상태 변경 구독 → 창버튼 아이콘 토글. 해제 함수를 돌려준다.
+  onMaximizeChange: (cb) => {
+    const listener = (_event, val) => cb(val);
+    ipcRenderer.on('win:maximize-changed', listener);
+    return () => ipcRenderer.removeListener('win:maximize-changed', listener);
+  },
 
   // Push focus-timer state to the desktop pet (Brain companion window).
   //   petUpdate({ active, overtime, task, remaining })  — live timer state

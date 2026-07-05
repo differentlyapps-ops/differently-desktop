@@ -279,9 +279,10 @@ function createWindow() {
     title: 'Differently',
     icon: path.join(__dirname, 'build', 'icon.png'),
     autoHideMenuBar: true,
-    // 완전 프레임리스: OS 기본 제목줄·창버튼 모두 제거. 웹앱(DesktopTitleBar)이
-    // 얇은 제목줄과 커스텀 창버튼(최소/부분창/닫기)을 직접 그린다(win:* IPC로 제어).
-    titleBarStyle: 'hidden',
+    // 표준 네이티브 제목줄(Focus To-Do 방식): OS가 아이콘·제목·최소/최대/닫기
+    // 버튼을 그리고, 앱 콘텐츠는 그 아래로 온다. (이전의 프레임리스+hover 알약
+    // 방식은 창 관리가 불편해 롤백.)
+    frame: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
