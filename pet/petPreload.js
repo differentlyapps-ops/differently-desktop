@@ -8,4 +8,6 @@ contextBridge.exposeInMainWorld('petAPI', {
   onReset: (cb) => ipcRenderer.on('pet-reset', () => cb()),
   // double-click the pet → bring the Differently app forward
   open: () => ipcRenderer.send('pet-open'),
+  // drag the pet → move its window by a screen-space delta
+  move: (dx, dy) => ipcRenderer.send('pet-move', { dx, dy }),
 });

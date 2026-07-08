@@ -44,10 +44,18 @@
       "artifactName": "Differently-Setup.${ext}"
     },
     "mac": {
-      "target": ["dmg"],
+      "target": [
+        {
+          "target": "dmg",
+          "arch": ["universal"]
+        }
+      ],
       "icon": "build/icon.png",
       "category": "public.app-category.productivity",
-      "artifactName": "Differently.${ext}"
+      "artifactName": "Differently.${ext}",
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "notarize": true
     },
     "publish": [
       {

@@ -42,6 +42,13 @@ contextBridge.exposeInMainWorld('differentlyDesktop', {
     return () => ipcRenderer.removeListener('auth-callback', listener);
   },
 
+  // 펫(버디) 더블클릭 → 웹앱에 '집중 화면 열기' 신호. 구독 해제 함수를 돌려준다.
+  onOpenFocus: (cb) => {
+    const listener = () => cb();
+    ipcRenderer.on('open-focus', listener);
+    return () => ipcRenderer.removeListener('open-focus', listener);
+  },
+
   // ── 자동 업데이트 ──
   // 현재 버전 문자열.
   getVersion: () => ipcRenderer.invoke('app:version'),

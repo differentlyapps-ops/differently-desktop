@@ -29,6 +29,7 @@ function isInternal(url) {
 
 let mainWindow;
 let pendingAuthUrl = null; // deep link that arrived before the window was ready
+let pendingOpenFocus = false; // 펫 더블클릭이 창 준비 전에 왔을 때 대기시킬 '집중 화면 열기' 요청
 
 // ── Digital pet (Brain) ──────────────────────────────────────────────────
 // A transparent, always-on-top companion window. It floats above everything
@@ -63,6 +64,13 @@ function setPetSize(pct) {
   const x = workArea.x + workArea.width - w - PET_MARGIN;
   const y = workArea.y + workArea.height - h - PET_MARGIN;
   petWindow.setBounds({ x, y, width: w, height: h });
+  // Windows: 투명·프레임리스 창을 resize하면 레이어 버퍼가 다시 그려지지 않아 창이 투명
+  // (=사라진 것처럼) 해지는 알려진 Electron 버그가 있다. 보이는 상태였다면 hide→showInactive로
+  // 컴포지터가 표면을 재생성하도록 강제해 펫이 그대로 유지되게 한다.
+  if (petWindow.isVisible()) {
+    petWindow.hide();
+    petWindow.showInactive();
+  }
 }
 
 function createPet() {
@@ -161,6 +169,19 @@ function openMainApp() {
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
+}
+
+// 펫 더블클릭 → 앱을 앞으로 + 웹앱에 '집중 화면 열기'를 지시.
+// 집중 시간이 끝나고 휴식이 시작될 때 앱을 다시 켜지 않고 펫만 더블클릭하면
+// 바로 전체화면 집중 화면이 뜨도록 한다(요청). 창이 아직 로딩 중이면 대기시켰다가
+// did-finish-load에서 흘려보낸다.
+function openFocusScreen() {
+  openMainApp();
+  if (mainWindow && mainWindow.webContents && !mainWindow.webContents.isLoading()) {
+    mainWindow.webContents.send('open-focus');
+  } else {
+    pendingOpenFocus = true;
+  }
 }
 
 // ── Tray ──────────────────────────────────────────────────────────────────
@@ -279,10 +300,9 @@ function createWindow() {
     title: 'Differently',
     icon: path.join(__dirname, 'build', 'icon.png'),
     autoHideMenuBar: true,
-    // 표준 네이티브 제목줄(Focus To-Do 방식): OS가 아이콘·제목·최소/최대/닫기
-    // 버튼을 그리고, 앱 콘텐츠는 그 아래로 온다. (이전의 프레임리스+hover 알약
-    // 방식은 창 관리가 불편해 롤백.)
-    frame: true,
+    // 완전 프레임리스: OS 기본 제목줄·창버튼 모두 제거. 웹앱(DesktopTitleBar)이
+    // 얇은 제목줄과 커스텀 창버튼(최소/부분창/닫기)을 직접 그린다(win:* IPC로 제어).
+    titleBarStyle: 'hidden',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -304,6 +324,10 @@ function createWindow() {
     if (pendingAuthUrl) {
       mainWindow.webContents.send('auth-callback', pendingAuthUrl);
       pendingAuthUrl = null;
+    }
+    if (pendingOpenFocus) {
+      mainWindow.webContents.send('open-focus');
+      pendingOpenFocus = false;
     }
     // 재로드 후 UI가 현재 업데이트 상태를 다시 받도록 재전송.
     sendUpdate();
@@ -410,8 +434,19 @@ if (!gotLock) {
 
     // Timer state from the web app → forward to the pet renderer.
     ipcMain.on('pet-update', (_event, state) => applyPetState(state));
-    // Double-click on the pet → bring the main app forward.
-    ipcMain.on('pet-open', () => openMainApp());
+    // Double-click on the pet → bring the main app forward AND open the focus screen.
+    ipcMain.on('pet-open', () => openFocusScreen());
+    // Drag the pet → move its window by the given screen-space delta.
+    ipcMain.on('pet-move', (_event, d) => {
+      if (!petWindow || !d) return;
+      const b = petWindow.getBounds();
+      petWindow.setBounds({
+        x: Math.round(b.x + (Number(d.dx) || 0)),
+        y: Math.round(b.y + (Number(d.dy) || 0)),
+        width: b.width,
+        height: b.height,
+      });
+    });
 
     // 자동 업데이트 브릿지.
     ipcMain.handle('app:version', () => app.getVersion());

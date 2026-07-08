@@ -32,6 +32,10 @@ jobs:
       - name: Build and publish installer
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # unsigned MVP: don't try to code-sign on macOS
-          CSC_IDENTITY_AUTO_DISCOVERY: false
+          # macOS 서명+공증 — repo Settings > Secrets and variables > Actions에 아래 5개 등록 시 활성화
+          CSC_LINK: ${{ secrets.MAC_CERT_P12_BASE64 }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: npx electron-builder --publish always

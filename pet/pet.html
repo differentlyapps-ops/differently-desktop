@@ -16,12 +16,13 @@
         font-family: "Pretendard", "Apple SD Gothic Neo", "Segoe UI", system-ui,
           sans-serif;
       }
-      /* -webkit-app-region: drag → 잡고 창 이동. 더블클릭은 앱 열기. */
+      /* app-region: drag 는 OS가 마우스 이벤트(더블클릭 포함)를 삼켜버려
+         '더블클릭 → 앱 열기'가 안 됐다. 드래그는 JS로 직접 처리(pet-move IPC),
+         더블클릭은 dblclick 리스너로 처리한다. */
       #pet {
         position: relative;
         width: 100%;
         height: 100%;
-        -webkit-app-region: drag;
         cursor: pointer;
       }
       #frame {
@@ -164,7 +165,7 @@
       const bubbleEl = document.getElementById("bubble");
 
       let i = 0;
-      let state = { active: false, overtime: false, task: "", remaining: 0 };
+      let state = { active: false, overtime: false, resting: false, task: "", remaining: 0 };
       let celebrating = false;
 
       function fmt(sec) {
@@ -192,6 +193,10 @@
         timeEl.classList.toggle("flow", flow);
         flowEl.style.display = flow && !celebrating ? "block" : "none";
         frameEl.classList.toggle("flow", flow && !celebrating);
+        // 휴식/미로 단계(집중 종료 후에도 떠있음) — 카운트다운이 없으면 시간 숨김.
+        const showTime =
+          celebrating || !state.resting || (state.remaining && state.remaining > 0);
+        timeEl.style.display = showTime ? "" : "none";
         taskEl.textContent = celebrating
           ? "해낸 일에 기록됐어요"
           : state.task || "자유 집중";
@@ -218,9 +223,32 @@
       }
 
       // 더블클릭 → Differently 앱 열기
-      document.getElementById("pet").addEventListener("dblclick", (e) => {
+      const petEl = document.getElementById("pet");
+      petEl.addEventListener("dblclick", (e) => {
         e.preventDefault();
         window.petAPI && window.petAPI.open();
+      });
+
+      // 드래그로 창 이동 — app-region 대신 직접 구현(그래야 더블클릭도 함께 산다).
+      // 화면 좌표(screenX/Y) 델타를 main으로 보내 창을 옮긴다. 실제 움직임이 있을
+      // 때만 이동하므로, 제자리 더블클릭은 이동 없이 dblclick 으로 처리된다.
+      let drag = null;
+      petEl.addEventListener("mousedown", (e) => {
+        if (e.button !== 0) return;
+        drag = { sx: e.screenX, sy: e.screenY };
+      });
+      window.addEventListener("mousemove", (e) => {
+        if (!drag) return;
+        const dx = e.screenX - drag.sx;
+        const dy = e.screenY - drag.sy;
+        if (dx || dy) {
+          window.petAPI && window.petAPI.move(dx, dy);
+          drag.sx = e.screenX;
+          drag.sy = e.screenY;
+        }
+      });
+      window.addEventListener("mouseup", () => {
+        drag = null;
       });
 
       render();
