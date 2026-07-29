@@ -9,6 +9,14 @@ const APP_URL = process.env.DIFFERENTLY_URL || 'https://app.differently.work';
 // Custom scheme used for the Google OAuth deep-link callback.
 const PROTOCOL = 'differently';
 
+// Microsoft Store(appx) 빌드인지. Electron이 appx 컨테이너 안에서 실행될 때만 true다.
+// Store 빌드에서는 두 가지가 달라진다:
+//  1) 업데이트는 스토어가 담당한다 — electron-updater가 GitHub Releases를 보고
+//     스스로 설치를 시도하면 AppContainer 권한에서 실패하고, 스토어 정책에도 어긋난다.
+//  2) differently:// 프로토콜은 런타임 등록(setAsDefaultProtocolClient)이 아니라
+//     AppxManifest의 windows.protocol 확장으로 등록된다(package.json build.protocols).
+const IS_WINDOWS_STORE = process.windowsStore === true;
+
 // Google rejects sign-in from "Electron"/embedded user agents. The desktop
 // login flow opens Google in the real browser instead, but keep a clean
 // Chrome UA for everything else the window loads.
@@ -167,8 +175,14 @@ function openMainApp() {
     return;
   }
   if (mainWindow.isMinimized()) mainWindow.restore();
+  if (!mainWindow.isVisible()) mainWindow.show();
+  // Windows: 항상-위(always-on-top)인 펫 창의 클릭에서 부르면 OS가
+  // SetForegroundWindow 를 막아 창이 앞으로 안 나온다(더블클릭이 "먹통"처럼 보임).
+  // alwaysOnTop 을 잠깐 켰다 끄면 확실히 최상단으로 끌어올릴 수 있다.
   mainWindow.show();
+  mainWindow.setAlwaysOnTop(true);
   mainWindow.focus();
+  mainWindow.setAlwaysOnTop(false);
 }
 
 // 펫 더블클릭 → 앱을 앞으로 + 웹앱에 '집중 화면 열기'를 지시.
@@ -256,6 +270,9 @@ function sendUpdate() {
 }
 
 function initAutoUpdate() {
+  // Microsoft Store 빌드는 스토어가 업데이트를 관리한다. 여기서 손대면 안 된다.
+  if (IS_WINDOWS_STORE) return;
+
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
 
@@ -300,9 +317,10 @@ function createWindow() {
     title: 'Differently',
     icon: path.join(__dirname, 'build', 'icon.png'),
     autoHideMenuBar: true,
-    // 완전 프레임리스: OS 기본 제목줄·창버튼 모두 제거. 웹앱(DesktopTitleBar)이
-    // 얇은 제목줄과 커스텀 창버튼(최소/부분창/닫기)을 직접 그린다(win:* IPC로 제어).
-    titleBarStyle: 'hidden',
+    // 표준 네이티브 프레임 — OS 기본 창버튼(최소화·최대화·닫기)이 항상 보인다.
+    // (preload의 frameless:false와 일치. 이전엔 titleBarStyle:'hidden'이라 OS 버튼이
+    //  사라지고 커스텀 창버튼도 비활성이라 아무 버튼도 없던 문제를 해결.)
+    frame: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -383,7 +401,10 @@ if (!gotLock) {
     handleDeepLink(url);
   });
 
-  if (process.defaultApp) {
+  if (IS_WINDOWS_STORE) {
+    // Store 빌드는 AppxManifest가 이미 프로토콜을 등록해 둔다.
+    // AppContainer에서는 런타임 레지스트리 쓰기가 막혀 있어 호출해도 실패한다.
+  } else if (process.defaultApp) {
     // dev mode: `electron . differently://...`
     if (process.argv.length >= 2) {
       app.setAsDefaultProtocolClient(PROTOCOL, process.execPath, [
@@ -452,9 +473,11 @@ if (!gotLock) {
     ipcMain.handle('app:version', () => app.getVersion());
     ipcMain.handle('update:get', () => updateState);
     ipcMain.on('update:check', () => {
-      if (app.isPackaged) autoUpdater.checkForUpdates().catch(() => {});
+      // Store 빌드는 업데이트를 스토어가 담당한다 — 여기서 확인하지 않는다.
+      if (app.isPackaged && !IS_WINDOWS_STORE) autoUpdater.checkForUpdates().catch(() => {});
     });
     ipcMain.on('update:restart', () => {
+      if (IS_WINDOWS_STORE) return;
       app.isQuitting = true;
       try {
         autoUpdater.quitAndInstall();

@@ -1,6 +1,6 @@
 {
   "name": "differently-desktop",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "description": "Differently — desktop app for ADHD & neurodivergent minds",
   "author": "Differently",
   "license": "UNLICENSED",
@@ -10,7 +10,8 @@
     "start": "electron .",
     "dist": "electron-builder",
     "dist:win": "electron-builder --win",
-    "dist:mac": "electron-builder --mac"
+    "dist:mac": "electron-builder --mac",
+    "dist:store": "electron-builder --win appx --publish never"
   },
   "dependencies": {
     "electron-updater": "^6.3.9"
@@ -36,6 +37,23 @@
     "win": {
       "target": ["nsis"],
       "icon": "build/icon.png"
+    },
+    "protocols": [
+      {
+        "name": "Differently",
+        "schemes": ["differently"]
+      }
+    ],
+    "appx": {
+      "identityName": "__PARTNER_CENTER_IDENTITY_NAME__",
+      "publisher": "CN=__PARTNER_CENTER_PUBLISHER_ID__",
+      "publisherDisplayName": "__PARTNER_CENTER_PUBLISHER_DISPLAY_NAME__",
+      "applicationId": "Differently",
+      "displayName": "Differently",
+      "backgroundColor": "#f7f3ee",
+      "showNameOnTiles": true,
+      "languages": ["en-US", "ko-KR", "id-ID"],
+      "artifactName": "Differently-Store-${version}.${ext}"
     },
     "nsis": {
       "oneClick": false,
