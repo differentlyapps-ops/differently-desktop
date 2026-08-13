@@ -76,7 +76,7 @@ let petMoved = false; // 사용자가 한 번이라도 옮겼는지 — 옮겼�
 let petDrag = null; // 드래그 기준점(커서·창 좌표, 둘 다 DIP)
 // 마지막으로 받은 (done 아님) 펫 상태. 완료 축하가 끝난 뒤, 세션이 아직 진행 중
 // (휴식/미로 등 active)이면 펫을 숨기지 않고 다시 띄우기 위해 보관한다.
-let petLastState = { active: false, overtime: false, resting: false, task: '', remaining: 0 };
+let petLastState = { active: false, overtime: false, resting: false, task: '', remaining: 0, labels: null };
 
 // 지금 화면(작업영역)에 맞는 기본 배율. DIP 기준이라 OS 디스플레이 배율(125·150%)이
 // 걸린 노트북에선 작업영역이 작게 잡히고, 따라서 펫도 함께 작아진다.
@@ -285,7 +285,11 @@ function applyPetState(s) {
     if (petCelebrateTimer) clearTimeout(petCelebrateTimer);
     petCelebrating = true;
     showPet();
-    petWindow.webContents.send('pet-celebrate', { task: s.task || '' });
+    petWindow.webContents.send('pet-celebrate', {
+      task: s.task || '',
+      // 축하 문구도 앱 언어를 따라야 한다 — 웹이 번역해 보내준 것을 그대로 넘긴다.
+      labels: (s && s.labels) || petLastState.labels || null,
+    });
     petCelebrateTimer = setTimeout(() => {
       petCelebrating = false;
       if (petWindow) petWindow.webContents.send('pet-reset');
@@ -308,6 +312,9 @@ function applyPetState(s) {
     resting: !!(s && s.resting),
     task: (s && s.task) || '',
     remaining: (s && s.remaining) || 0,
+    // 펫 창은 i18n 레이어 밖이라 스스로 번역하지 못한다. 웹(PetBridge)이 앱 언어로
+    // 번역해 보내주는 배지·말풍선·툴팁 문구를 그대로 실어 보낸다(없으면 펫이 한글 폴백).
+    labels: (s && s.labels) || petLastState.labels || null,
   };
   petLastState = state;
   petWindow.webContents.send('pet-state', state);

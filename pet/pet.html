@@ -141,8 +141,8 @@
   </head>
   <body>
     <div id="pet" title="더블클릭하면 Differently가 열려요">
-      <div id="bubble">해냈다!</div>
-      <div id="flowBadge">몰아일체</div>
+      <div id="bubble"></div>
+      <div id="flowBadge"></div>
       <div id="time">0:00</div>
       <img id="frame" alt="" />
       <div id="task"></div>
@@ -168,6 +168,27 @@
       let state = { active: false, overtime: false, resting: false, task: "", remaining: 0 };
       let celebrating = false;
 
+      // 이 창은 웹앱의 i18n 레이어 밖(별도 BrowserWindow)이라 스스로 번역하지 못한다.
+      // 그래서 문구는 웹(PetBridge)이 앱 언어로 번역해 state.labels 로 실어 보낸다.
+      // 아래 값은 라벨이 아직 안 왔을 때만 쓰이는 한국어 폴백이다.
+      // (2026-08-13: 여기에 한글이 박혀 있어 영어 설정에서도 "몰아일체"가 떴다)
+      let labels = {
+        flow: "몰아일체",
+        done: "해냈다!",
+        recorded: "해낸 일에 기록됐어요",
+        free: "자유 집중",
+        openHint: "더블클릭하면 Differently가 열려요",
+      };
+      function applyLabels(next) {
+        if (!next || typeof next !== "object") return;
+        for (const k of Object.keys(labels)) {
+          if (typeof next[k] === "string" && next[k]) labels[k] = next[k];
+        }
+        // 정적 문구(툴팁)는 라벨이 갱신될 때 함께 반영한다.
+        const petHost = document.getElementById("pet");
+        if (petHost) petHost.title = labels.openHint;
+      }
+
       function fmt(sec) {
         const s = Math.max(0, Math.floor(sec));
         return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
@@ -189,6 +210,8 @@
 
       function render() {
         const flow = state.overtime;
+        flowEl.textContent = labels.flow;
+        bubbleEl.textContent = labels.done;
         timeEl.textContent = flow ? "+" + fmt(state.remaining) : fmt(state.remaining);
         timeEl.classList.toggle("flow", flow);
         flowEl.style.display = flow && !celebrating ? "block" : "none";
@@ -198,19 +221,21 @@
           celebrating || !state.resting || (state.remaining && state.remaining > 0);
         timeEl.style.display = showTime ? "" : "none";
         taskEl.textContent = celebrating
-          ? "해낸 일에 기록됐어요"
-          : state.task || "자유 집중";
+          ? labels.recorded
+          : state.task || labels.free;
       }
 
       if (window.petAPI) {
         window.petAPI.onState((s) => {
           const speedChanged = s.overtime !== state.overtime;
           state = s;
+          applyLabels(s && s.labels);
           if (speedChanged) startAnim();
           render();
         });
         window.petAPI.onCelebrate((s) => {
           celebrating = true;
+          applyLabels(s && s.labels);
           if (s && s.task) state.task = s.task;
           bubbleEl.classList.add("show");
           render();
