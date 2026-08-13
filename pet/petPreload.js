@@ -8,6 +8,13 @@ contextBridge.exposeInMainWorld('petAPI', {
   onReset: (cb) => ipcRenderer.on('pet-reset', () => cb()),
   // double-click the pet → bring the Differently app forward
   open: () => ipcRenderer.send('pet-open'),
-  // drag the pet → move its window by a screen-space delta
+  // 드래그 — 좌표는 main 이 커서(DIP)를 직접 읽어 계산한다. 렌더러는 "시작/이동/끝"만
+  // 알린다. 예전엔 screenX 델타를 보냈는데, 펫 창엔 줌 배율이 걸려 있어 그 값이
+  // 배율만큼 뻥튀기됐고(펫이 손보다 빨리 달아남), 이동 때마다 창 크기를 다시 써서
+  // 반올림 오차가 쌓여 창이 점점 커졌다.
+  dragStart: () => ipcRenderer.send('pet-drag-start'),
+  dragMove: () => ipcRenderer.send('pet-drag-move'),
+  dragEnd: () => ipcRenderer.send('pet-drag-end'),
+  // 구버전 호환(사용하지 않음)
   move: (dx, dy) => ipcRenderer.send('pet-move', { dx, dy }),
 });

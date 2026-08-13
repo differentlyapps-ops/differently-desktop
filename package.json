@@ -1,7 +1,7 @@
 {
   "name": "differently-desktop",
-  "version": "0.4.5",
-  "description": "Differently — desktop app for ADHD & neurodivergent minds",
+  "version": "0.4.6",
+  "description": "Differently — desktop app for ADHD and neurodivergent minds",
   "author": "Differently",
   "license": "UNLICENSED",
   "private": true,
@@ -45,12 +45,12 @@
       }
     ],
     "appx": {
-      "identityName": "__PARTNER_CENTER_IDENTITY_NAME__",
-      "publisher": "CN=__PARTNER_CENTER_PUBLISHER_ID__",
-      "publisherDisplayName": "__PARTNER_CENTER_PUBLISHER_DISPLAY_NAME__",
+      "identityName": "Differently.work.Differently-ADHDFocusTimer",
+      "publisher": "CN=3A73D549-F34F-4E04-A4A7-D0DB9EA8FA48",
+      "publisherDisplayName": "Differently.work",
       "applicationId": "Differently",
-      "displayName": "Differently",
-      "backgroundColor": "#f7f3ee",
+      "displayName": "Differently: ADHD Productivity",
+      "backgroundColor": "#d97757",
       "showNameOnTiles": true,
       "languages": ["en-US", "ko-KR", "id-ID"],
       "artifactName": "Differently-Store-${version}.${ext}"

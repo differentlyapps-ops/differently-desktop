@@ -232,23 +232,28 @@
       // 드래그로 창 이동 — app-region 대신 직접 구현(그래야 더블클릭도 함께 산다).
       // 화면 좌표(screenX/Y) 델타를 main으로 보내 창을 옮긴다. 실제 움직임이 있을
       // 때만 이동하므로, 제자리 더블클릭은 이동 없이 dblclick 으로 처리된다.
-      let drag = null;
+      // 좌표 계산은 main 프로세스가 커서(DIP)를 직접 읽어서 한다. 렌더러의
+      // screenX/screenY 는 이 창에 걸린 줌 배율만큼 부풀려진 CSS 픽셀이라
+      // 그대로 쓰면 펫이 커서보다 빨리 달아난다. 여기서는 "잡았다/움직인다/놨다"만 알린다.
+      let dragging = false;
       petEl.addEventListener("mousedown", (e) => {
         if (e.button !== 0) return;
-        drag = { sx: e.screenX, sy: e.screenY };
+        dragging = true;
+        window.petAPI && window.petAPI.dragStart();
       });
-      window.addEventListener("mousemove", (e) => {
-        if (!drag) return;
-        const dx = e.screenX - drag.sx;
-        const dy = e.screenY - drag.sy;
-        if (dx || dy) {
-          window.petAPI && window.petAPI.move(dx, dy);
-          drag.sx = e.screenX;
-          drag.sy = e.screenY;
-        }
+      window.addEventListener("mousemove", () => {
+        if (!dragging) return;
+        window.petAPI && window.petAPI.dragMove();
       });
       window.addEventListener("mouseup", () => {
-        drag = null;
+        if (!dragging) return;
+        dragging = false;
+        window.petAPI && window.petAPI.dragEnd();
+      });
+      window.addEventListener("blur", () => {
+        if (!dragging) return;
+        dragging = false;
+        window.petAPI && window.petAPI.dragEnd();
       });
 
       render();

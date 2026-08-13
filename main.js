@@ -49,29 +49,124 @@ let pendingOpenFocus = false; // 펫 더블클릭이 창 준비 전에 왔을 �
 // bridge: window.differentlyDesktop.petUpdate(state). That arrives here as the
 // 'pet-update' IPC message and is forwarded to the pet renderer. No HTTP, so
 // there is no mixed-content issue with the https app.
+// 디자인 기준 크기(1080p 데스크탑 기준). 실제 창 크기는 아래 자동 맞춤 배율이 곱해진다.
 const PET_W = 220;
 const PET_H = 210;
 const PET_MARGIN = 24;
+// 화면 대비 펫이 차지할 목표 비율. 노트북(작은 화면·고DPI 배율)에서 펫이 화면을
+// 잡아먹지 않도록 시작할 때 작업영역 기준으로 배율을 계산한다.
+// 예) 작업영역 1280x720(=1080p @150%) → 펫 높이 ≈108 → 배율 0.55
+const PET_TARGET_H = 0.15; // 펫 높이 ≤ 작업영역 높이의 15%
+const PET_TARGET_W = 0.14; // 펫 너비 ≤ 작업영역 너비의 14%
+const PET_FIT_MIN = 0.5;
+const PET_FIT_MAX = 1; // 기준 크기(220x210)보다 커지지는 않는다
 
 let petWindow = null;
 let petCelebrating = false;
 let petCelebrateTimer = null;
-let petScale = 1; // 현재 펫 배율 (설정 '펫 크기'가 결정)
+let petFit = 1; // 화면 자동 맞춤 배율 (시작 시 1회 계산, 해상도 바뀌면 재계산)
+let petUserScale = 1; // 설정 '펫 크기'(%)에서 온 사용자 배율 — 자동 맞춤 위에 곱해진다
+// 🔴 우리가 의도한 창 크기(DIP). 창이 이 값에서 벗어나면 즉시 되돌린다.
+// Windows에서 DIP↔물리픽셀 반올림이 드래그마다 누적돼 창이 1px씩 커지는 문제가
+// 있었다("펫이 저절로 점점 커져 다른 창을 가린다" — 0807 인니 베타 테스터 제보).
+let petTargetW = 0;
+let petTargetH = 0;
+let petFixingSize = false; // enforcePetSize 재진입(resize 이벤트 루프) 방지
+let petMoved = false; // 사용자가 한 번이라도 옮겼는지 — 옮겼으면 크기만 바꾸고 자리는 유지
+let petDrag = null; // 드래그 기준점(커서·창 좌표, 둘 다 DIP)
 // 마지막으로 받은 (done 아님) 펫 상태. 완료 축하가 끝난 뒤, 세션이 아직 진행 중
 // (휴식/미로 등 active)이면 펫을 숨기지 않고 다시 띄우기 위해 보관한다.
 let petLastState = { active: false, overtime: false, resting: false, task: '', remaining: 0 };
 
-// 설정에서 온 크기(%)로 펫 창을 조절 + 우하단 재정렬. 값 변화가 없으면 무시.
-function setPetSize(pct) {
-  const scale = Math.max(0.5, Math.min(1.6, (Number(pct) || 100) / 100));
-  if (!petWindow || Math.abs(scale - petScale) < 0.001) return;
-  petScale = scale;
-  const w = Math.round(PET_W * scale);
-  const h = Math.round(PET_H * scale);
-  const { workArea } = screen.getPrimaryDisplay();
-  const x = workArea.x + workArea.width - w - PET_MARGIN;
-  const y = workArea.y + workArea.height - h - PET_MARGIN;
-  petWindow.setBounds({ x, y, width: w, height: h });
+// 지금 화면(작업영역)에 맞는 기본 배율. DIP 기준이라 OS 디스플레이 배율(125·150%)이
+// 걸린 노트북에선 작업영역이 작게 잡히고, 따라서 펫도 함께 작아진다.
+function computePetFit(display) {
+  try {
+    const { workArea } = display || petDisplay();
+    const byH = (workArea.height * PET_TARGET_H) / PET_H;
+    const byW = (workArea.width * PET_TARGET_W) / PET_W;
+    return Math.max(PET_FIT_MIN, Math.min(PET_FIT_MAX, Math.min(byH, byW)));
+  } catch {
+    return 1;
+  }
+}
+
+// 펫이 "지금 올라가 있는" 디스플레이. 창이 없으면 주 디스플레이.
+// 모니터마다 해상도·OS 배율이 달라서, 자동 맞춤은 주 화면이 아니라 펫이 실제로
+// 놓인 화면 기준이어야 한다(노트북 ↔ 외부 모니터 이동 시 크기가 안 맞던 원인).
+function petDisplay() {
+  try {
+    if (petWindow && !petWindow.isDestroyed()) {
+      return screen.getDisplayMatching(petWindow.getBounds());
+    }
+  } catch {}
+  return screen.getPrimaryDisplay();
+}
+
+// 창을 작업영역 안으로 밀어넣는다(화면 밖으로 나가거나 작업표시줄에 걸리는 것 방지).
+function clampToWorkArea(x, y, w, h, workArea) {
+  const maxX = workArea.x + Math.max(0, workArea.width - w);
+  const maxY = workArea.y + Math.max(0, workArea.height - h);
+  return {
+    x: Math.round(Math.min(Math.max(x, workArea.x), maxX)),
+    y: Math.round(Math.min(Math.max(y, workArea.y), maxY)),
+  };
+}
+
+// 🔴 크기 파수꾼. 창 크기가 의도값에서 1px이라도 벗어나면 즉시 되돌린다.
+// 반올림 누적으로 창이 조금씩 부풀어 오르는 걸 원천 차단한다.
+function enforcePetSize() {
+  if (!petWindow || petWindow.isDestroyed() || petFixingSize) return;
+  if (petTargetW <= 0 || petTargetH <= 0) return;
+  let b;
+  try {
+    b = petWindow.getBounds();
+  } catch {
+    return;
+  }
+  if (b.width === petTargetW && b.height === petTargetH) return;
+  petFixingSize = true;
+  try {
+    const { workArea } = petDisplay();
+    const p = clampToWorkArea(b.x, b.y, petTargetW, petTargetH, workArea);
+    petWindow.setBounds({ x: p.x, y: p.y, width: petTargetW, height: petTargetH });
+  } catch {
+  } finally {
+    petFixingSize = false;
+  }
+}
+
+// 현재 배율(자동 맞춤 × 사용자 설정)로 펫 창 크기·위치를 다시 잡는다.
+function applyPetBounds() {
+  if (!petWindow || petWindow.isDestroyed()) return;
+  const scale = petFit * petUserScale;
+  const w = Math.max(90, Math.round(PET_W * scale));
+  const h = Math.max(90, Math.round(PET_H * scale));
+  petTargetW = w;
+  petTargetH = h;
+  const { workArea } = petDisplay();
+  // 사용자가 옮겨둔 자리는 유지한다(예전엔 크기가 바뀔 때마다 우하단으로 튕겨 돌아갔다).
+  let baseX = workArea.x + workArea.width - w - PET_MARGIN;
+  let baseY = workArea.y + workArea.height - h - PET_MARGIN;
+  if (petMoved) {
+    try {
+      const cur = petWindow.getBounds();
+      baseX = cur.x;
+      baseY = cur.y;
+    } catch {}
+  }
+  const p = clampToWorkArea(baseX, baseY, w, h, workArea);
+  petFixingSize = true;
+  try {
+    petWindow.setBounds({ x: p.x, y: p.y, width: w, height: h });
+  } finally {
+    petFixingSize = false;
+  }
+  // 창만 줄이면 안의 시간 알약·작업명(고정 px)만 상대적으로 커져 캐릭터를 덮는다.
+  // 줌 배율을 같이 걸어 펫 UI 전체가 한 덩어리로 축소되게 한다.
+  try {
+    petWindow.webContents.setZoomFactor(scale);
+  } catch {}
   // Windows: 투명·프레임리스 창을 resize하면 레이어 버퍼가 다시 그려지지 않아 창이 투명
   // (=사라진 것처럼) 해지는 알려진 Electron 버그가 있다. 보이는 상태였다면 hide→showInactive로
   // 컴포지터가 표면을 재생성하도록 강제해 펫이 그대로 유지되게 한다.
@@ -81,14 +176,28 @@ function setPetSize(pct) {
   }
 }
 
+// 설정에서 온 크기(%)로 펫 창을 조절 + 우하단 재정렬. 값 변화가 없으면 무시.
+// 100% = "이 화면에 맞는 크기"(자동 맞춤 그대로), 70~140%는 그 위의 미세조정.
+function setPetSize(pct) {
+  const user = Math.max(0.5, Math.min(1.6, (Number(pct) || 100) / 100));
+  if (!petWindow || Math.abs(user - petUserScale) < 0.001) return;
+  petUserScale = user;
+  applyPetBounds();
+}
+
 function createPet() {
+  petFit = computePetFit(screen.getPrimaryDisplay());
+  const w = Math.max(90, Math.round(PET_W * petFit));
+  const h = Math.max(90, Math.round(PET_H * petFit));
+  petTargetW = w;
+  petTargetH = h;
   const { workArea } = screen.getPrimaryDisplay();
-  const x = workArea.x + workArea.width - PET_W - PET_MARGIN;
-  const y = workArea.y + workArea.height - PET_H - PET_MARGIN;
+  const x = workArea.x + workArea.width - w - PET_MARGIN;
+  const y = workArea.y + workArea.height - h - PET_MARGIN;
 
   petWindow = new BrowserWindow({
-    width: PET_W,
-    height: PET_H,
+    width: w,
+    height: h,
     x,
     y,
     show: false, // hidden until a focus session starts
@@ -111,9 +220,50 @@ function createPet() {
   petWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   petWindow.loadFile(path.join(__dirname, 'pet', 'pet.html'));
 
+  // 줌 배율은 페이지가 뜬 뒤에 걸어야 유지된다(로드 전 설정은 초기화된다).
+  petWindow.webContents.on('did-finish-load', () => {
+    try {
+      petWindow.webContents.setZoomFactor(petFit * petUserScale);
+    } catch {}
+  });
+
   petWindow.on('closed', () => {
     petWindow = null;
+    petDrag = null;
   });
+
+  // 🔴 크기가 저절로 변하면 되돌린다. Windows에서 프레임리스 창을 반복해서 옮기면
+  // DIP↔물리픽셀 반올림이 누적돼 폭·높이가 1px씩 불어난다(펫이 점점 커지던 원인).
+  petWindow.on('resize', enforcePetSize);
+  petWindow.on('resized', enforcePetSize);
+
+  // 다른 모니터로 옮겨졌으면 그 화면 기준으로 자동 맞춤을 다시 계산한다.
+  petWindow.on('moved', () => {
+    if (!petWindow || petWindow.isDestroyed()) return;
+    const next = computePetFit();
+    if (Math.abs(next - petFit) < 0.001) {
+      enforcePetSize();
+      return;
+    }
+    petFit = next;
+    applyPetBounds();
+  });
+
+  // 해상도·디스플레이 배율이 바뀌면(외부 모니터 연결/분리 등) 자동 맞춤을 다시 계산한다.
+  // 화면이 작아졌는데 펫만 크게 남거나 우하단 밖으로 밀려나는 걸 막는다.
+  // (screen 모듈은 app ready 이후에만 쓸 수 있으므로 여기서 등록한다.)
+  screen.on('display-metrics-changed', () => {
+    if (!petWindow) return;
+    const next = computePetFit();
+    if (Math.abs(next - petFit) < 0.001) {
+      applyPetBounds(); // 배율은 그대로여도 작업영역이 바뀌었을 수 있다 → 화면 안으로 재정렬
+      return;
+    }
+    petFit = next;
+    applyPetBounds();
+  });
+  screen.on('display-added', () => applyPetBounds());
+  screen.on('display-removed', () => applyPetBounds());
 }
 
 function showPet() {
@@ -457,16 +607,62 @@ if (!gotLock) {
     ipcMain.on('pet-update', (_event, state) => applyPetState(state));
     // Double-click on the pet → bring the main app forward AND open the focus screen.
     ipcMain.on('pet-open', () => openFocusScreen());
-    // Drag the pet → move its window by the given screen-space delta.
+    // Drag the pet → move its window.
+    // 🔴 이동은 반드시 setPosition 으로만 한다. setBounds 로 매 프레임 width/height 를
+    // 다시 써 넣으면 Windows 의 DIP↔물리픽셀 반올림이 누적돼 창이 점점 커진다.
+    // 좌표도 렌더러의 screenX(줌 배율이 걸린 CSS 픽셀) 대신 main 에서 커서를 직접
+    // 읽어(DIP) 계산한다 — 줌이 0.6이면 델타가 1.6배로 뻥튀기돼 펫이 손보다 빨리 달아났다.
+    ipcMain.on('pet-drag-start', () => {
+      if (!petWindow || petWindow.isDestroyed()) return;
+      try {
+        const b = petWindow.getBounds();
+        const c = screen.getCursorScreenPoint();
+        petDrag = { cx: c.x, cy: c.y, wx: b.x, wy: b.y };
+      } catch {
+        petDrag = null;
+      }
+    });
+    ipcMain.on('pet-drag-move', () => {
+      if (!petWindow || petWindow.isDestroyed() || !petDrag) return;
+      try {
+        const c = screen.getCursorScreenPoint();
+        const b = petWindow.getBounds();
+        const w = petTargetW || b.width;
+        const h = petTargetH || b.height;
+        const { workArea } = petDisplay();
+        const p = clampToWorkArea(
+          petDrag.wx + (c.x - petDrag.cx),
+          petDrag.wy + (c.y - petDrag.cy),
+          w,
+          h,
+          workArea
+        );
+        petMoved = true;
+        petWindow.setPosition(p.x, p.y); // 크기는 절대 건드리지 않는다
+      } catch {}
+    });
+    ipcMain.on('pet-drag-end', () => {
+      petDrag = null;
+      enforcePetSize();
+    });
+    // 구버전 pet.html 호환(델타 방식). 여기서도 크기는 손대지 않는다.
     ipcMain.on('pet-move', (_event, d) => {
-      if (!petWindow || !d) return;
-      const b = petWindow.getBounds();
-      petWindow.setBounds({
-        x: Math.round(b.x + (Number(d.dx) || 0)),
-        y: Math.round(b.y + (Number(d.dy) || 0)),
-        width: b.width,
-        height: b.height,
-      });
+      if (!petWindow || petWindow.isDestroyed() || !d) return;
+      try {
+        const b = petWindow.getBounds();
+        const w = petTargetW || b.width;
+        const h = petTargetH || b.height;
+        const { workArea } = petDisplay();
+        const p = clampToWorkArea(
+          b.x + (Number(d.dx) || 0),
+          b.y + (Number(d.dy) || 0),
+          w,
+          h,
+          workArea
+        );
+        petMoved = true;
+        petWindow.setPosition(p.x, p.y);
+      } catch {}
     });
 
     // 자동 업데이트 브릿지.
