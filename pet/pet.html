@@ -102,6 +102,56 @@
         box-sizing: border-box;
         pointer-events: none;
       }
+      /* 크기 조절 바 (2026-08-14) — 펫을 한 번 클릭하면 작업명 알약 자리에 뜬다.
+         James: "펫을 누르면 크기를 쉽게 바꿀 수 있게." 설정 화면까지 안 가도 되게.
+         ⚠️ 이 창은 항상 220×210 CSS 좌표계다(창 크기는 zoomFactor로 커진다) —
+            여기 px 값은 실제 화면 픽셀이 아니라 '디자인 px'다. */
+      #sizebar {
+        position: absolute;
+        bottom: 3px;
+        left: 50%;
+        transform: translateX(-50%);
+        display: none;
+        align-items: center;
+        gap: 1px;
+        padding: 1px 3px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.96);
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16);
+        border: 1px solid rgba(0, 0, 0, 0.06);
+        z-index: 6;
+      }
+      #sizebar.show {
+        display: flex;
+      }
+      #sizebar button {
+        border: 0;
+        background: transparent;
+        font-family: inherit;
+        font-size: 13px;
+        font-weight: 800;
+        line-height: 1;
+        color: #3a3633;
+        padding: 3px 7px;
+        border-radius: 999px;
+        cursor: pointer;
+      }
+      #sizebar button:hover {
+        background: rgba(0, 0, 0, 0.07);
+      }
+      #sizebar button:disabled {
+        opacity: 0.3;
+        cursor: default;
+        background: transparent;
+      }
+      #szVal {
+        min-width: 32px;
+        text-align: center;
+        font-size: 11px;
+        font-weight: 800;
+        color: #3a3633;
+        font-variant-numeric: tabular-nums;
+      }
       #bubble {
         position: absolute;
         top: 10px;
@@ -140,12 +190,17 @@
     </style>
   </head>
   <body>
-    <div id="pet" title="더블클릭하면 Differently가 열려요">
+    <div id="pet" title="클릭하면 크기 조절 · 더블클릭하면 열려요">
       <div id="bubble"></div>
       <div id="flowBadge"></div>
       <div id="time">0:00</div>
       <img id="frame" alt="" />
       <div id="task"></div>
+      <div id="sizebar">
+        <button id="szMinus" type="button" tabindex="-1">－</button>
+        <span id="szVal">100%</span>
+        <button id="szPlus" type="button" tabindex="-1">＋</button>
+      </div>
     </div>
 
     <script>
@@ -178,6 +233,7 @@
         recorded: "해낸 일에 기록됐어요",
         free: "자유 집중",
         openHint: "더블클릭하면 Differently가 열려요",
+        sizeHint: "클릭하면 크기 조절 · 더블클릭하면 열려요",
       };
       function applyLabels(next) {
         if (!next || typeof next !== "object") return;
@@ -186,7 +242,7 @@
         }
         // 정적 문구(툴팁)는 라벨이 갱신될 때 함께 반영한다.
         const petHost = document.getElementById("pet");
-        if (petHost) petHost.title = labels.openHint;
+        if (petHost) petHost.title = labels.sizeHint || labels.openHint;
       }
 
       function fmt(sec) {
@@ -247,10 +303,79 @@
         });
       }
 
-      // 더블클릭 → Differently 앱 열기
+      // ── 크기 조절 바 (2026-08-14) ─────────────────────────────────────
+      // 펫을 제자리에서 한 번 클릭 → 작업명 자리에 －/＋ 바. 3초 뒤 자동으로 사라진다.
+      // main 이 창 크기를 바꾸고 웹앱 설정에도 저장하므로 다음 실행에도 남는다.
       const petEl = document.getElementById("pet");
+      const barEl = document.getElementById("sizebar");
+      const szVal = document.getElementById("szVal");
+      const szMinus = document.getElementById("szMinus");
+      const szPlus = document.getElementById("szPlus");
+      let size = { pct: 100, min: 60, max: 180, step: 10 };
+      let barTimer = null;
+
+      function renderSize() {
+        szVal.textContent = size.pct + "%";
+        szMinus.disabled = size.pct <= size.min;
+        szPlus.disabled = size.pct >= size.max;
+      }
+      function armBarTimer() {
+        if (barTimer) clearTimeout(barTimer);
+        barTimer = setTimeout(hideBar, 3000);
+      }
+      function showBar() {
+        barEl.classList.add("show");
+        taskEl.style.visibility = "hidden"; // 같은 자리를 쓴다
+        renderSize();
+        armBarTimer();
+      }
+      function hideBar() {
+        barEl.classList.remove("show");
+        taskEl.style.visibility = "";
+        if (barTimer) clearTimeout(barTimer);
+        barTimer = null;
+      }
+      function bump(dir) {
+        const next = Math.max(
+          size.min,
+          Math.min(size.max, size.pct + dir * size.step)
+        );
+        armBarTimer();
+        if (next === size.pct) return;
+        size.pct = next;
+        renderSize();
+        window.petAPI && window.petAPI.setSize(next);
+      }
+      szMinus.addEventListener("click", () => bump(-1));
+      szPlus.addEventListener("click", () => bump(1));
+      // 바 위에 손이 올라가 있는 동안은 사라지지 않는다.
+      barEl.addEventListener("mouseenter", () => {
+        if (barTimer) clearTimeout(barTimer);
+        barTimer = null;
+      });
+      barEl.addEventListener("mouseleave", armBarTimer);
+      if (window.petAPI && window.petAPI.onSize) {
+        window.petAPI.onSize((s) => {
+          if (!s) return;
+          if (typeof s.min === "number") size.min = s.min;
+          if (typeof s.max === "number") size.max = s.max;
+          if (typeof s.step === "number" && s.step > 0) size.step = s.step;
+          if (typeof s.pct === "number") size.pct = s.pct;
+          renderSize();
+        });
+      }
+      renderSize();
+
+      // 더블클릭 → Differently 앱 열기
       petEl.addEventListener("dblclick", (e) => {
+        if (e.target.closest("#sizebar")) return;
         e.preventDefault();
+        // 같은 동작에서 예약된 '크기 바 열기'는 취소한다(클릭 1회와 2회를 가른다).
+        if (clickTimer) {
+          clearTimeout(clickTimer);
+          clickTimer = null;
+        }
+        hideBar(); // 앱을 여는 동작이니 크기 바는 정리한다
         window.petAPI && window.petAPI.open();
       });
 
@@ -261,21 +386,43 @@
       // screenX/screenY 는 이 창에 걸린 줌 배율만큼 부풀려진 CSS 픽셀이라
       // 그대로 쓰면 펫이 커서보다 빨리 달아난다. 여기서는 "잡았다/움직인다/놨다"만 알린다.
       let dragging = false;
+      let downAt = null; // 누른 지점 — 움직였는지(=드래그) 판정용
+      let dragMoved = false;
+      let clickTimer = null; // '제자리 클릭 → 크기 바' 예약(더블클릭이면 취소된다)
       petEl.addEventListener("mousedown", (e) => {
         if (e.button !== 0) return;
+        if (e.target.closest("#sizebar")) return; // －/＋ 는 드래그가 아니다
         dragging = true;
+        dragMoved = false;
+        downAt = { x: e.screenX, y: e.screenY };
         window.petAPI && window.petAPI.dragStart();
       });
-      window.addEventListener("mousemove", () => {
+      window.addEventListener("mousemove", (e) => {
         if (!dragging) return;
+        if (
+          downAt &&
+          (Math.abs(e.screenX - downAt.x) > 3 || Math.abs(e.screenY - downAt.y) > 3)
+        ) {
+          dragMoved = true;
+        }
         window.petAPI && window.petAPI.dragMove();
       });
       window.addEventListener("mouseup", () => {
         if (!dragging) return;
         dragging = false;
         window.petAPI && window.petAPI.dragEnd();
+        if (dragMoved) return; // 옮긴 것이지 클릭이 아니다
+        // 제자리 클릭 → 크기 바 토글. 더블클릭(앱 열기)과 같은 입력이라
+        // 두 번째 클릭이 올 시간을 조금 기다렸다가 연다.
+        if (clickTimer) clearTimeout(clickTimer);
+        clickTimer = setTimeout(() => {
+          clickTimer = null;
+          if (barEl.classList.contains("show")) hideBar();
+          else showBar();
+        }, 260);
       });
       window.addEventListener("blur", () => {
+        hideBar();
         if (!dragging) return;
         dragging = false;
         window.petAPI && window.petAPI.dragEnd();

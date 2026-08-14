@@ -49,6 +49,15 @@ contextBridge.exposeInMainWorld('differentlyDesktop', {
     return () => ipcRenderer.removeListener('open-focus', listener);
   },
 
+  // 펫 창에서 －/＋ 로 크기를 바꿨을 때(2026-08-14). 웹앱이 받아 settings.petSize 에
+  // 저장한다 — 저장하지 않으면 1초 뒤 PetBridge 가 보내는 옛 값이 되돌려 버린다.
+  // 구독 해제 함수를 돌려준다.
+  onPetSize: (cb) => {
+    const listener = (_event, pct) => cb(pct);
+    ipcRenderer.on('pet-size-changed', listener);
+    return () => ipcRenderer.removeListener('pet-size-changed', listener);
+  },
+
   // ── 자동 업데이트 ──
   // 현재 버전 문자열.
   getVersion: () => ipcRenderer.invoke('app:version'),

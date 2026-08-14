@@ -55,11 +55,21 @@ const PET_H = 210;
 const PET_MARGIN = 24;
 // 화면 대비 펫이 차지할 목표 비율. 노트북(작은 화면·고DPI 배율)에서 펫이 화면을
 // 잡아먹지 않도록 시작할 때 작업영역 기준으로 배율을 계산한다.
-// 예) 작업영역 1280x720(=1080p @150%) → 펫 높이 ≈108 → 배율 0.55
-const PET_TARGET_H = 0.15; // 펫 높이 ≤ 작업영역 높이의 15%
-const PET_TARGET_W = 0.14; // 펫 너비 ≤ 작업영역 너비의 14%
-const PET_FIT_MIN = 0.5;
-const PET_FIT_MAX = 1; // 기준 크기(220x210)보다 커지지는 않는다
+//
+// 🔴 2026-08-14 상향(James: "데스크탑에서 너무 작아졌다"). 왜 작았나:
+//   ①캐릭터(#frame)는 창 높이의 60%만 차지한다 — 창 210이어도 뇌는 126px다.
+//   ②옛 비율 0.15는 1080p(작업영역 1920×1040)에서 배율 0.74를 만들어 창 163×156,
+//     캐릭터 94px. 1080p@125%면 0.59 → 캐릭터 74px. "있는지도 모를" 크기다.
+//   ③FIT_MAX가 1이라 큰 모니터에서도 220을 못 넘었다 — 자동 맞춤이 '축소 전용'이었다.
+// 새 값의 실측(캐릭터 높이 = 창 높이 × 0.6, 사용자 100% 기준):
+//   1080p@100%  → 배율 1.09 · 창 240×229 · 캐릭터 137px
+//   1080p@125%  → 배율 0.86 · 창 190×181 · 캐릭터 109px
+//   1440p/4K@150% → 배율 1.35(상한) · 창 297×284 · 캐릭터 170px
+// 원본 프레임이 366×279라 캐릭터 170px까지는 여전히 축소 렌더 = 흐려지지 않는다.
+const PET_TARGET_H = 0.22; // 펫 높이 ≤ 작업영역 높이의 22%
+const PET_TARGET_W = 0.2; // 펫 너비 ≤ 작업영역 너비의 20%
+const PET_FIT_MIN = 0.7;
+const PET_FIT_MAX = 1.35; // 큰 화면에선 기준 크기(220x210)보다 커져도 된다
 
 let petWindow = null;
 let petCelebrating = false;
@@ -74,6 +84,13 @@ let petTargetH = 0;
 let petFixingSize = false; // enforcePetSize 재진입(resize 이벤트 루프) 방지
 let petMoved = false; // 사용자가 한 번이라도 옮겼는지 — 옮겼으면 크기만 바꾸고 자리는 유지
 let petDrag = null; // 드래그 기준점(커서·창 좌표, 둘 다 DIP)
+// 🔴 펫 창에서 직접 크기를 바꿨을 때(－/＋ 바), 웹앱이 아직 옛 값을 담아 보내는
+// 1초짜리 상태 푸시가 방금 바꾼 크기를 되돌린다. 로컬 변경 직후 잠깐은 웹이 보낸
+// size를 무시하고, 웹이 새 값을 되돌려 보내는 순간부터 다시 따른다.
+let petSizeLocalAt = 0;
+const PET_SIZE_GRACE_MS = 5000;
+let petSizeSent = -1; // 펫 렌더러에 마지막으로 알려 준 크기(%) — 중복 전송 방지
+let pendingPetSize = 0; // 메인 창이 아직 없을 때 저장 못 한 크기(%) — 로드되면 흘려보낸다
 // 마지막으로 받은 (done 아님) 펫 상태. 완료 축하가 끝난 뒤, 세션이 아직 진행 중
 // (휴식/미로 등 active)이면 펫을 숨기지 않고 다시 띄우기 위해 보관한다.
 let petLastState = { active: false, overtime: false, resting: false, task: '', remaining: 0, labels: null };
@@ -177,12 +194,50 @@ function applyPetBounds() {
 }
 
 // 설정에서 온 크기(%)로 펫 창을 조절 + 우하단 재정렬. 값 변화가 없으면 무시.
-// 100% = "이 화면에 맞는 크기"(자동 맞춤 그대로), 70~140%는 그 위의 미세조정.
+// 100% = "이 화면에 맞는 크기"(자동 맞춤 그대로), 60~180%는 그 위의 미세조정.
+const PET_SIZE_MIN = 60;
+const PET_SIZE_MAX = 180;
+const PET_SIZE_STEP = 10;
+function clampPetPct(pct) {
+  const v = Math.round(Number(pct) || 100);
+  return Math.max(PET_SIZE_MIN, Math.min(PET_SIZE_MAX, v));
+}
 function setPetSize(pct) {
-  const user = Math.max(0.5, Math.min(1.6, (Number(pct) || 100) / 100));
+  const user = clampPetPct(pct) / 100;
   if (!petWindow || Math.abs(user - petUserScale) < 0.001) return;
   petUserScale = user;
   applyPetBounds();
+}
+
+// 지금 크기(%)를 펫 창에 알린다 — 펫 안 －/＋ 바가 숫자를 그대로 보여 준다.
+function sendPetSize() {
+  if (!petWindow || petWindow.isDestroyed()) return;
+  const pct = Math.round(petUserScale * 100);
+  if (pct === petSizeSent) return;
+  petSizeSent = pct;
+  try {
+    petWindow.webContents.send('pet-size', {
+      pct,
+      min: PET_SIZE_MIN,
+      max: PET_SIZE_MAX,
+      step: PET_SIZE_STEP,
+    });
+  } catch {}
+}
+
+// 펫 창(－/＋)에서 온 크기 변경. 창을 즉시 바꾸고, 웹앱에도 알려 설정에 저장한다
+// (저장하지 않으면 1초 뒤 웹이 보내는 옛 size가 방금 바꾼 크기를 되돌린다).
+function setPetSizeFromPet(pct) {
+  const v = clampPetPct(pct);
+  petSizeLocalAt = Date.now();
+  setPetSize(v);
+  sendPetSize();
+  if (mainWindow && mainWindow.webContents && !mainWindow.webContents.isLoading()) {
+    mainWindow.webContents.send('pet-size-changed', v);
+    pendingPetSize = 0;
+  } else {
+    pendingPetSize = v; // 메인 창이 닫혀 있으면 다음 로드 때 저장한다
+  }
 }
 
 function createPet() {
@@ -225,6 +280,8 @@ function createPet() {
     try {
       petWindow.webContents.setZoomFactor(petFit * petUserScale);
     } catch {}
+    petSizeSent = -1; // 새로 로드된 페이지는 아무것도 모른다 → 현재 크기를 다시 알린다
+    sendPetSize();
   });
 
   petWindow.on('closed', () => {
@@ -278,7 +335,15 @@ function applyPetState(s) {
   if (!petWindow) return;
 
   // 설정 '펫 크기'가 바뀌면 창을 조절(값 변화 없으면 no-op).
-  if (s && typeof s.size === 'number') setPetSize(s.size);
+  // 🔴 방금 펫에서 직접 바꿨다면, 웹이 아직 옛 값을 보내는 몇 초 동안은 무시한다.
+  //    (웹이 새 값을 되돌려 보내면 같은 값이라 어차피 no-op → 유예는 자동으로 끝난다.)
+  if (s && typeof s.size === 'number') {
+    const stale =
+      Date.now() - petSizeLocalAt < PET_SIZE_GRACE_MS &&
+      clampPetPct(s.size) !== Math.round(petUserScale * 100);
+    if (!stale) setPetSize(s.size);
+  }
+  sendPetSize();
 
   // Completion celebration → "해냈다" bubble, then fade away.
   if (s && s.done) {
@@ -504,6 +569,11 @@ function createWindow() {
       mainWindow.webContents.send('open-focus');
       pendingOpenFocus = false;
     }
+    // 메인 창이 닫혀 있는 동안 펫에서 바꾼 크기 → 이제 설정에 저장한다.
+    if (pendingPetSize) {
+      mainWindow.webContents.send('pet-size-changed', pendingPetSize);
+      pendingPetSize = 0;
+    }
     // 재로드 후 UI가 현재 업데이트 상태를 다시 받도록 재전송.
     sendUpdate();
   });
@@ -614,6 +684,8 @@ if (!gotLock) {
     ipcMain.on('pet-update', (_event, state) => applyPetState(state));
     // Double-click on the pet → bring the main app forward AND open the focus screen.
     ipcMain.on('pet-open', () => openFocusScreen());
+    // 펫 안 －/＋ 바 → 크기 변경(그리고 웹앱 설정에 저장).
+    ipcMain.on('pet-size-set', (_event, pct) => setPetSizeFromPet(pct));
     // Drag the pet → move its window.
     // 🔴 이동은 반드시 setPosition 으로만 한다. setBounds 로 매 프레임 width/height 를
     // 다시 써 넣으면 Windows 의 DIP↔물리픽셀 반올림이 누적돼 창이 점점 커진다.
