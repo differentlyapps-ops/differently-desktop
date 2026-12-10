@@ -91,6 +91,13 @@ let petSizeLocalAt = 0;
 const PET_SIZE_GRACE_MS = 5000;
 let petSizeSent = -1; // 펫 렌더러에 마지막으로 알려 준 크기(%) — 중복 전송 방지
 let pendingPetSize = 0; // 메인 창이 아직 없을 때 저장 못 한 크기(%) — 로드되면 흘려보낸다
+// 🔴 펫 X로 껐을 때(2026-08-18). 크기와 완전히 같은 경쟁 조건이 있다 — 웹앱이 설정을
+// 저장하기 전까지 매초 올라오는 상태 푸시가 active:true 라서 1초 만에 펫이 되살아난다.
+// 그래서 ①창을 즉시 숨기고 ②잠깐(유예) 동안은 active:true 를 무시하며 ③웹앱에 저장을
+// 지시한다. 웹이 저장하면 그다음부터는 active:false 가 오므로 유예는 자동으로 끝난다.
+let petSuppressUntil = 0;
+const PET_SUPPRESS_MS = 6000;
+let pendingPetEnabled = null; // 메인 창이 닫혀 있을 때 저장 못 한 on/off — 로드되면 흘려보낸다
 // 마지막으로 받은 (done 아님) 펫 상태. 완료 축하가 끝난 뒤, 세션이 아직 진행 중
 // (휴식/미로 등 active)이면 펫을 숨기지 않고 다시 띄우기 위해 보관한다.
 let petLastState = { active: false, overtime: false, resting: false, task: '', remaining: 0, labels: null };
@@ -240,6 +247,28 @@ function setPetSizeFromPet(pct) {
   }
 }
 
+// 펫 창의 X → 펫 끄기(2026-08-18). 창을 숨기고 웹앱 설정에 저장을 지시한다.
+function setPetEnabledFromPet(on) {
+  if (!on) {
+    petSuppressUntil = Date.now() + PET_SUPPRESS_MS;
+    petCelebrating = false;
+    if (petCelebrateTimer) {
+      clearTimeout(petCelebrateTimer);
+      petCelebrateTimer = null;
+    }
+    hidePet();
+    refreshTray();
+  } else {
+    petSuppressUntil = 0;
+  }
+  if (mainWindow && mainWindow.webContents && !mainWindow.webContents.isLoading()) {
+    mainWindow.webContents.send('pet-enabled-changed', on);
+    pendingPetEnabled = null;
+  } else {
+    pendingPetEnabled = on; // 메인 창이 닫혀 있으면 다음 로드 때 저장한다
+  }
+}
+
 function createPet() {
   petFit = computePetFit(screen.getPrimaryDisplay());
   const w = Math.max(90, Math.round(PET_W * petFit));
@@ -333,6 +362,16 @@ function hidePet() {
 // Apply a timer-state payload coming from the web app.
 function applyPetState(s) {
   if (!petWindow) return;
+
+  // 🔴 방금 펫 창의 X로 껐다면(2026-08-18), 웹앱이 settings.petEnabled 를 저장해
+  //    active:false 를 보내 주기 전까지의 몇 초 동안은 상태 푸시를 통째로 무시한다.
+  //    이 유예가 없으면 매초 올라오는 active:true 가 1초 만에 펫을 되살린다.
+  //    웹이 저장을 마치면 enabled:false 가 실려 오므로 유예는 그 즉시 끝난다.
+  if (Date.now() < petSuppressUntil) {
+    if (s && s.enabled === false) petSuppressUntil = 0;
+    hidePet();
+    return;
+  }
 
   // 설정 '펫 크기'가 바뀌면 창을 조절(값 변화 없으면 no-op).
   // 🔴 방금 펫에서 직접 바꿨다면, 웹이 아직 옛 값을 보내는 몇 초 동안은 무시한다.
@@ -574,6 +613,11 @@ function createWindow() {
       mainWindow.webContents.send('pet-size-changed', pendingPetSize);
       pendingPetSize = 0;
     }
+    // 메인 창이 닫혀 있는 동안 펫 X로 껐다면 → 이제 설정에 저장한다(2026-08-18).
+    if (pendingPetEnabled !== null) {
+      mainWindow.webContents.send('pet-enabled-changed', pendingPetEnabled);
+      pendingPetEnabled = null;
+    }
     // 재로드 후 UI가 현재 업데이트 상태를 다시 받도록 재전송.
     sendUpdate();
   });
@@ -686,6 +730,8 @@ if (!gotLock) {
     ipcMain.on('pet-open', () => openFocusScreen());
     // 펫 안 －/＋ 바 → 크기 변경(그리고 웹앱 설정에 저장).
     ipcMain.on('pet-size-set', (_event, pct) => setPetSizeFromPet(pct));
+    // 펫 안 X → 펫 끄기(2026-08-18). 되살리기는 웹앱 집중 화면의 '펫 부르기'.
+    ipcMain.on('pet-disable', () => setPetEnabledFromPet(false));
     // Drag the pet → move its window.
     // 🔴 이동은 반드시 setPosition 으로만 한다. setBounds 로 매 프레임 width/height 를
     // 다시 써 넣으면 Windows 의 DIP↔물리픽셀 반올림이 누적돼 창이 점점 커진다.

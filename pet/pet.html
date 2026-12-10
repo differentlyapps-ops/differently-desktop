@@ -68,6 +68,40 @@
         color: #fff;
         border: none;
       }
+      /* 펫 끄기 X (2026-08-18) — 크기 조절 바가 뜰 때 시계 자리에 함께 뜬다.
+         James: "디지털 펫이 거슬릴 수 있는 사람들이 있으니깐."
+         누르면 펫이 사라지고 웹앱 설정('데스크탑 펫')이 꺼진다 — 다시 켜는 건
+         집중 화면의 '펫 부르기' 버튼(FocusScreen). */
+      #close {
+        position: absolute;
+        top: 7px;
+        right: 9px;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        width: 22px;
+        height: 22px;
+        padding: 0;
+        border: 1px solid rgba(0, 0, 0, 0.06);
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.96);
+        color: #3a3633;
+        font-family: inherit;
+        font-size: 14px;
+        font-weight: 800;
+        line-height: 1;
+        cursor: pointer;
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16);
+        z-index: 6;
+      }
+      #close.show {
+        display: flex;
+      }
+      #close:hover {
+        background: #d97757;
+        color: #fff;
+        border-color: transparent;
+      }
       #flowBadge {
         position: absolute;
         top: 8px;
@@ -194,6 +228,7 @@
       <div id="bubble"></div>
       <div id="flowBadge"></div>
       <div id="time">0:00</div>
+      <button id="close" type="button" tabindex="-1" title="펫 숨기기">×</button>
       <img id="frame" alt="" />
       <div id="task"></div>
       <div id="sizebar">
@@ -222,6 +257,9 @@
       let i = 0;
       let state = { active: false, overtime: false, resting: false, task: "", remaining: 0 };
       let celebrating = false;
+      // 크기 조절 바(＋/－)와 X 버튼이 떠 있는가. render()가 매초 시계를 되살리지
+      // 못하게 막는 데 쓴다 — 시계와 X는 우상단 같은 자리다.
+      let barOpen = false;
 
       // 이 창은 웹앱의 i18n 레이어 밖(별도 BrowserWindow)이라 스스로 번역하지 못한다.
       // 그래서 문구는 웹(PetBridge)이 앱 언어로 번역해 state.labels 로 실어 보낸다.
@@ -234,6 +272,7 @@
         free: "자유 집중",
         openHint: "더블클릭하면 Differently가 열려요",
         sizeHint: "클릭하면 크기 조절 · 더블클릭하면 열려요",
+        hide: "펫 숨기기",
       };
       function applyLabels(next) {
         if (!next || typeof next !== "object") return;
@@ -243,6 +282,8 @@
         // 정적 문구(툴팁)는 라벨이 갱신될 때 함께 반영한다.
         const petHost = document.getElementById("pet");
         if (petHost) petHost.title = labels.sizeHint || labels.openHint;
+        const closeHost = document.getElementById("close");
+        if (closeHost) closeHost.title = labels.hide;
       }
 
       function fmt(sec) {
@@ -273,8 +314,12 @@
         flowEl.style.display = flow && !celebrating ? "block" : "none";
         frameEl.classList.toggle("flow", flow && !celebrating);
         // 휴식/미로 단계(집중 종료 후에도 떠있음) — 카운트다운이 없으면 시간 숨김.
+        // 🔴 크기 바가 떠 있으면 시계 자리를 X 버튼이 쓴다 — 그때는 시계를 숨긴다.
+        //    (render()는 매초 불리므로 여기서 barOpen을 안 보면 1초 만에 시계가 되살아나
+        //     X 위에 겹친다.)
         const showTime =
-          celebrating || !state.resting || (state.remaining && state.remaining > 0);
+          !barOpen &&
+          (celebrating || !state.resting || (state.remaining && state.remaining > 0));
         timeEl.style.display = showTime ? "" : "none";
         taskEl.textContent = celebrating
           ? labels.recorded
@@ -308,6 +353,7 @@
       // main 이 창 크기를 바꾸고 웹앱 설정에도 저장하므로 다음 실행에도 남는다.
       const petEl = document.getElementById("pet");
       const barEl = document.getElementById("sizebar");
+      const closeEl = document.getElementById("close");
       const szVal = document.getElementById("szVal");
       const szMinus = document.getElementById("szMinus");
       const szPlus = document.getElementById("szPlus");
@@ -324,14 +370,20 @@
         barTimer = setTimeout(hideBar, 3000);
       }
       function showBar() {
+        barOpen = true;
         barEl.classList.add("show");
+        closeEl.classList.add("show"); // 우상단: 시계 자리에 X (2026-08-18)
         taskEl.style.visibility = "hidden"; // 같은 자리를 쓴다
         renderSize();
+        render(); // 시계를 즉시 감춘다(다음 초까지 기다리면 X와 겹친다)
         armBarTimer();
       }
       function hideBar() {
+        barOpen = false;
         barEl.classList.remove("show");
+        closeEl.classList.remove("show");
         taskEl.style.visibility = "";
+        render(); // 시계 복귀
         if (barTimer) clearTimeout(barTimer);
         barTimer = null;
       }
@@ -354,6 +406,19 @@
         barTimer = null;
       });
       barEl.addEventListener("mouseleave", armBarTimer);
+      // ── X → 펫 끄기 (2026-08-18) ──────────────────────────────────────
+      // main 이 창을 숨기고 웹앱 설정(settings.petEnabled)을 false 로 저장한다.
+      // 저장하지 않으면 매초 올라오는 상태 푸시(active:true)가 1초 만에 되살린다.
+      closeEl.addEventListener("mouseenter", () => {
+        if (barTimer) clearTimeout(barTimer);
+        barTimer = null;
+      });
+      closeEl.addEventListener("mouseleave", armBarTimer);
+      closeEl.addEventListener("click", (e) => {
+        e.stopPropagation();
+        hideBar();
+        window.petAPI && window.petAPI.disable && window.petAPI.disable();
+      });
       if (window.petAPI && window.petAPI.onSize) {
         window.petAPI.onSize((s) => {
           if (!s) return;
@@ -368,7 +433,7 @@
 
       // 더블클릭 → Differently 앱 열기
       petEl.addEventListener("dblclick", (e) => {
-        if (e.target.closest("#sizebar")) return;
+        if (e.target.closest("#sizebar") || e.target.closest("#close")) return;
         e.preventDefault();
         // 같은 동작에서 예약된 '크기 바 열기'는 취소한다(클릭 1회와 2회를 가른다).
         if (clickTimer) {
@@ -391,7 +456,7 @@
       let clickTimer = null; // '제자리 클릭 → 크기 바' 예약(더블클릭이면 취소된다)
       petEl.addEventListener("mousedown", (e) => {
         if (e.button !== 0) return;
-        if (e.target.closest("#sizebar")) return; // －/＋ 는 드래그가 아니다
+        if (e.target.closest("#sizebar") || e.target.closest("#close")) return; // －/＋·X 는 드래그가 아니다
         dragging = true;
         dragMoved = false;
         downAt = { x: e.screenX, y: e.screenY };

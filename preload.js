@@ -58,6 +58,15 @@ contextBridge.exposeInMainWorld('differentlyDesktop', {
     return () => ipcRenderer.removeListener('pet-size-changed', listener);
   },
 
+  // 펫 창의 X 로 펫을 껐을 때(2026-08-18). 웹앱이 받아 settings.petEnabled = false 로
+  // 저장한다 — 저장하지 않으면 매초 올라오는 PetBridge 상태(active:true)가 되살린다.
+  // 구독 해제 함수를 돌려준다.
+  onPetEnabled: (cb) => {
+    const listener = (_event, on) => cb(!!on);
+    ipcRenderer.on('pet-enabled-changed', listener);
+    return () => ipcRenderer.removeListener('pet-enabled-changed', listener);
+  },
+
   // ── 자동 업데이트 ──
   // 현재 버전 문자열.
   getVersion: () => ipcRenderer.invoke('app:version'),
